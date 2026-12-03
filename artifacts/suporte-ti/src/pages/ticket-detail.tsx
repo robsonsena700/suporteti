@@ -2046,6 +2046,7 @@ export default function TicketDetail() {
               <CardHeader className="flex flex-row items-center justify-between space-y-0">
                 <CardTitle className="text-lg">Colaboradores</CardTitle>
                 {canManageRole ? (
+                  <>
                   <Popover open={collaboratorOpen} onOpenChange={setCollaboratorOpen}>
                     <PopoverTrigger asChild>
                       <Button type="button" variant="outline" size="sm" disabled={savingDetails}>
@@ -2053,7 +2054,15 @@ export default function TicketDetail() {
                         Adicionar
                       </Button>
                     </PopoverTrigger>
-                    <PopoverContent align="end" className="w-[360px] p-0">
+                    <PopoverContent
+                      align="end"
+                      className="w-[360px] p-0"
+                      onOpenAutoFocus={(e) => {
+                        // Foca a busca sem rolar a página (evita o "pulo" da tela ao abrir).
+                        e.preventDefault();
+                        (e.target as HTMLElement | null)?.querySelector?.("input")?.focus({ preventScroll: true });
+                      }}
+                    >
                       <Command shouldFilter={false}>
                         <CommandInput
                           value={collaboratorQuery}
@@ -2108,49 +2117,53 @@ export default function TicketDetail() {
                         ) : (
                           <p className="text-xs text-muted-foreground">Selecione usuários para adicionar como colaboradores.</p>
                         )}
-                        <AlertDialog open={confirmAddCollaboratorsOpen} onOpenChange={setConfirmAddCollaboratorsOpen}>
-                          <AlertDialogTrigger asChild>
-                            <Button
-                              type="button"
-                              className="w-full"
-                              disabled={selectedCollaboratorIds.length === 0}
-                              onClick={() => setCollaboratorOpen(false)}
-                            >
-                              Confirmar adição ({selectedCollaboratorIds.length})
-                            </Button>
-                          </AlertDialogTrigger>
-                          <AlertDialogContent>
-                            <AlertDialogHeader>
-                              <AlertDialogTitle>Adicionar colaboradores</AlertDialogTitle>
-                              <AlertDialogDescription>
-                                Esta ação adiciona {selectedCollaboratorIds.length} colaborador(es) ao chamado #{ticket.id}.
-                              </AlertDialogDescription>
-                            </AlertDialogHeader>
-                            {selectedCollaborators.length > 0 ? (
-                              <div className="text-sm space-y-1">
-                                {selectedCollaborators.map((u) => (
-                                  <div key={u.id} className="flex items-center justify-between gap-2">
-                                    <span className="truncate">{u.name}</span>
-                                    <span className="text-xs text-muted-foreground shrink-0">{getRoleLabel(u.role)}</span>
-                                  </div>
-                                ))}
-                              </div>
-                            ) : null}
-                            <AlertDialogFooter>
-                              <AlertDialogCancel>Cancelar</AlertDialogCancel>
-                              <AlertDialogAction
-                                onClick={() => {
-                                  void addCollaborators();
-                                }}
-                              >
-                                Adicionar
-                              </AlertDialogAction>
-                            </AlertDialogFooter>
-                          </AlertDialogContent>
-                        </AlertDialog>
+                        <Button
+                          type="button"
+                          className="w-full"
+                          disabled={selectedCollaboratorIds.length === 0}
+                          onClick={() => {
+                            // Fecha a lista e abre a confirmação. A confirmação fica FORA do Popover:
+                            // antes ela era filha do Popover e sumia junto com ele ao fechar (o clique "piscava").
+                            setCollaboratorOpen(false);
+                            setConfirmAddCollaboratorsOpen(true);
+                          }}
+                        >
+                          Confirmar adição ({selectedCollaboratorIds.length})
+                        </Button>
                       </div>
                     </PopoverContent>
                   </Popover>
+                  <AlertDialog open={confirmAddCollaboratorsOpen} onOpenChange={setConfirmAddCollaboratorsOpen}>
+                    <AlertDialogContent>
+                      <AlertDialogHeader>
+                        <AlertDialogTitle>Adicionar colaboradores</AlertDialogTitle>
+                        <AlertDialogDescription>
+                          Esta ação adiciona {selectedCollaboratorIds.length} colaborador(es) ao chamado #{ticket.id}.
+                        </AlertDialogDescription>
+                      </AlertDialogHeader>
+                      {selectedCollaborators.length > 0 ? (
+                        <div className="text-sm space-y-1">
+                          {selectedCollaborators.map((u) => (
+                            <div key={u.id} className="flex items-center justify-between gap-2">
+                              <span className="truncate">{u.name}</span>
+                              <span className="text-xs text-muted-foreground shrink-0">{getRoleLabel(u.role)}</span>
+                            </div>
+                          ))}
+                        </div>
+                      ) : null}
+                      <AlertDialogFooter>
+                        <AlertDialogCancel>Cancelar</AlertDialogCancel>
+                        <AlertDialogAction
+                          onClick={() => {
+                            void addCollaborators();
+                          }}
+                        >
+                          Adicionar
+                        </AlertDialogAction>
+                      </AlertDialogFooter>
+                    </AlertDialogContent>
+                  </AlertDialog>
+                  </>
                 ) : null}
               </CardHeader>
               <CardContent className="space-y-3 text-sm">

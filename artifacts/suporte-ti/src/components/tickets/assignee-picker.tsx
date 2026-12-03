@@ -86,7 +86,15 @@ export function AssigneePicker({
           <ChevronsUpDown className="ml-2 h-4 w-4 shrink-0 opacity-50" aria-hidden="true" />
         </Button>
       </PopoverTrigger>
-      <PopoverContent align="start" className="w-[--radix-popover-trigger-width] min-w-[300px] p-0">
+      <PopoverContent
+        align="start"
+        className="w-[--radix-popover-trigger-width] min-w-[300px] p-0"
+        onOpenAutoFocus={(e) => {
+          // Foca a busca sem rolar a página (evita o "pulo" da tela ao abrir).
+          e.preventDefault();
+          (e.target as HTMLElement | null)?.querySelector?.("input")?.focus({ preventScroll: true });
+        }}
+      >
         <Command shouldFilter={false}>
           <CommandInput
             value={query}
