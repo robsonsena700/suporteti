@@ -4,10 +4,8 @@ import { useAuth } from "@/lib/auth";
 import { 
   useListTickets, 
   useListResolvedTickets,
-  useGetTicketRating,
   getListTicketsQueryKey,
   getListResolvedTicketsQueryKey,
-  getGetTicketRatingQueryKey,
   TicketStatus,
   TicketType,
   TicketPriority,
@@ -20,13 +18,12 @@ import { Input } from "@/components/ui/input";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Card, CardContent } from "@/components/ui/card";
 import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
-import { ChevronLeft, ChevronRight, Download, FileSpreadsheet, FileText, LayoutGrid, PlusCircle, Search, SquareKanban, Star } from "lucide-react";
+import { ChevronLeft, ChevronRight, Download, FileSpreadsheet, FileText, LayoutGrid, PlusCircle, Search, SquareKanban } from "lucide-react";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuLabel, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { PRIORITY_LABELS, buildTicketsCsv, buildTicketsPrintHtml, downloadTextFile, exportTimestamp, printHtml } from "@/lib/tickets-export";
 import {
   TICKETS_PAGE_SIZE_OPTIONS,
   buildTicketsPageItems,
-  canViewResolvedTicketRating,
   filterAndSortTickets,
   getTicketsPageInfo,
   isWithinTicketsPeriod,
@@ -158,92 +155,6 @@ function getInitialTicketTypeTab(): TicketsMainTab {
   const raw = window.localStorage.getItem(TYPE_TAB_KEY);
   if (raw === TicketType.SOFTWARE || raw === TicketType.HARDWARE || raw === "RESOLVED") return raw as any;
   return TicketType.SOFTWARE;
-}
-
-function ResolvedTicketRatingStars({ ticketId, actorRole }: { ticketId: number; actorRole: string | null | undefined }) {
-  const { toast } = useToast();
-  const canSee = canViewResolvedTicketRating({
-    isAuthenticated: true,
-    role: actorRole,
-    status: "RESOLVED",
-  });
-
-  const { data: rating, error } = useGetTicketRating(ticketId, {
-    query: { enabled: canSee, retry: false, queryKey: getGetTicketRatingQueryKey(ticketId) },
-  });
-
-  const hasRating = Boolean(rating);
-  const score = rating?.score ?? 0;
-  const isNotFound = error instanceof ApiError && error.status === 404;
-  const isOtherError = Boolean(error) && !isNotFound;
-
-  if (!canSee) return null;
-
-  return (
-    <div className="inline-flex items-center gap-1" aria-label="Avaliação do chamado">
-      {Array.from({ length: 5 }).map((_, idx) => {
-        const starValue = idx + 1;
-        const filled = hasRating && starValue <= score;
-        return (
-          <button
-            key={starValue}
-            type="button"
-            className="inline-flex"
-            aria-label={
-              hasRating
-                ? `Avaliação ${score} de 5`
-                : isNotFound
-                  ? "Sem avaliação"
-                  : isOtherError
-                    ? "Erro ao carregar avaliação"
-                    : "Carregando avaliação"
-            }
-            title={
-              hasRating
-                ? `Avaliação: ${score}/5`
-                : isNotFound
-                  ? "Sem avaliação"
-                  : isOtherError
-                    ? "Erro ao carregar avaliação"
-                    : "Carregando..."
-            }
-            onClick={(e) => {
-              e.preventDefault();
-              e.stopPropagation();
-              if (hasRating) {
-                toast({
-                  title: "Avaliação do atendimento",
-                  description: `${score}/5`,
-                });
-                return;
-              }
-              if (isNotFound) {
-                toast({
-                  title: "Avaliação do atendimento",
-                  description: "Sem avaliação",
-                });
-                return;
-              }
-              if (isOtherError) {
-                toast({
-                  title: "Avaliação do atendimento",
-                  description: "Erro ao carregar a avaliação",
-                });
-              }
-            }}
-          >
-            <Star
-              className={cn(
-                "h-4 w-4 ring-2 ring-[#87CEEB] transition-colors",
-                filled ? "fill-amber-400 text-amber-400" : "text-muted-foreground",
-                !hasRating ? "opacity-60" : "",
-              )}
-            />
-          </button>
-        );
-      })}
-    </div>
-  );
 }
 
 export default function Tickets() {
@@ -1019,11 +930,6 @@ export default function Tickets() {
                     saveNow();
                   }}
                   onOpenImage={openImageModal}
-                  footerExtra={
-                    ticket.status === TicketStatus.RESOLVED ? (
-                      <ResolvedTicketRatingStars ticketId={ticket.id} actorRole={user?.role} />
-                    ) : null
-                  }
                 />
               ))}
             </div>

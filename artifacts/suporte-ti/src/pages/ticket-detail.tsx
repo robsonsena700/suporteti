@@ -55,7 +55,7 @@ import { getRoleLabel } from "@/lib/role-labels";
 import { AssigneePicker, filterUsersByQuery, sortUsersByName } from "@/components/tickets/assignee-picker";
 import { UserAvatar } from "@/components/user/user-avatar";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
-import { canCreateTicketMessage as canCreateTicketMessageUI } from "@/lib/tickets-utils";
+import { canCreateTicketMessage as canCreateTicketMessageUI, canRateResolvedTicket } from "@/lib/tickets-utils";
 
 import { EditorContent, useEditor, type Editor } from "@tiptap/react";
 import { Extension } from "@tiptap/core";
@@ -372,7 +372,11 @@ export default function TicketDetail() {
 
   const { data: ratingData, isLoading: isLoadingRating } = useGetTicketRating(ticketId, {
     query: {
-      enabled: !!ticketId && ticket?.status === TicketStatus.RESOLVED && user?.role === UserRole.USER,
+      // Avaliação individual: só quem abriu o chamado e o ADMIN consultam.
+      enabled: !!ticketId
+        && ticket?.status === TicketStatus.RESOLVED
+        && (ticket?.createdById === user?.id || user?.role === UserRole.ADMIN),
+      retry: false,
       queryKey: getGetTicketRatingQueryKey(ticketId),
     }
   });
@@ -387,11 +391,14 @@ export default function TicketDetail() {
     if (ratingAutoOpenedRef.current) return;
     if (!ticket) return;
     if (!user) return;
-    if (user.role !== UserRole.USER) return;
-    if (ticket.status !== TicketStatus.RESOLVED) return;
     if (isLoadingRating) return;
-    if (ticket.createdById !== user.id) return;
-    if (ratingData) return;
+    if (!canRateResolvedTicket({
+      userId: user.id,
+      createdById: ticket.createdById,
+      assignedToId: ticket.assignedToId,
+      status: ticket.status,
+      alreadyRated: Boolean(ratingData),
+    })) return;
     setRatingModalOpen(true);
     ratingAutoOpenedRef.current = true;
   }, [ticket, user, ratingData, isLoadingRating]);
@@ -1205,6 +1212,16 @@ export default function TicketDetail() {
 
   const canManage = canManageRole;
   const isCreator = ticket.createdById === user?.id;
+  const isAdminViewer = user?.role === UserRole.ADMIN;
+  const isSelfAssigned = isCreator && ticket.assignedToId != null && ticket.assignedToId === user?.id;
+  const canRateThisTicket = canRateResolvedTicket({
+    userId: user?.id,
+    createdById: ticket.createdById,
+    assignedToId: ticket.assignedToId,
+    status: ticket.status,
+    alreadyRated: Boolean(ratingData),
+  });
+  const ratingReason = (ratingData as { reasonLowRating?: string | null } | undefined)?.reasonLowRating ?? null;
   const isAdminOrAnalyst = user?.role === UserRole.ADMIN || user?.role === UserRole.ANALYST;
   const ownerHasCoordinator = ticket.ownerHasCoordinator !== false;
   const closedAt = new Date(ticket.updatedAt).getTime();
@@ -2473,7 +2490,7 @@ export default function TicketDetail() {
             </Card>
           ) : null}
 
-          {ticket.status === TicketStatus.RESOLVED && isCreator && user?.role === UserRole.USER ? (
+          {ticket.status === TicketStatus.RESOLVED && (isCreator || isAdminViewer) ? (
             <Card>
               <CardHeader>
                 <CardTitle className="text-lg">Avaliação</CardTitle>
@@ -2492,19 +2509,34 @@ export default function TicketDetail() {
                         />
                       ))}
                     </div>
+                    <p className="text-xs text-muted-foreground">Nota {ratingData.score}/5</p>
+                    {ratingReason ? (
+                      <p className="text-sm"><span className="font-medium">Motivo:</span> {ratingReason}</p>
+                    ) : null}
                     {ratingData.feedback ? (
                       <p className="text-sm italic text-muted-foreground">"{ratingData.feedback}"</p>
                     ) : null}
+                    <p className="text-[11px] text-muted-foreground">
+                      Avaliação confidencial: visível apenas para quem abriu o chamado e para administradores.
+                    </p>
                   </div>
-                ) : (
+                ) : canRateThisTicket ? (
                   <div className="space-y-3">
                     <p className="text-sm text-muted-foreground">
-                      Sua avaliação ajuda a melhorar o atendimento.
+                      Sua avaliação é confidencial e ajuda a melhorar o atendimento.
                     </p>
                     <Button type="button" className="w-full" onClick={() => setRatingModalOpen(true)} disabled={isLoadingRating}>
                       Avaliar agora
                     </Button>
                   </div>
+                ) : isSelfAssigned ? (
+                  <p className="text-sm text-muted-foreground">
+                    Este atendimento foi feito por você; a autoavaliação não é permitida.
+                  </p>
+                ) : (
+                  <p className="text-sm text-muted-foreground">
+                    {isLoadingRating ? "Carregando..." : "Ainda não avaliado por quem abriu o chamado."}
+                  </p>
                 )}
               </CardContent>
             </Card>
@@ -2512,7 +2544,7 @@ export default function TicketDetail() {
         </div>
       </div>
       <Dialog
-        open={ratingModalOpen && user?.role === UserRole.USER}
+        open={ratingModalOpen && canRateThisTicket}
         onOpenChange={(open) => {
           setRatingModalOpen(open);
           if (!open) {
@@ -2525,6 +2557,9 @@ export default function TicketDetail() {
         <DialogContent className="max-w-md">
           <DialogHeader>
             <DialogTitle>Avalie o Atendimento</DialogTitle>
+            <p className="text-xs text-muted-foreground">
+              Sua avaliação é confidencial: só você e os administradores a veem.
+            </p>
           </DialogHeader>
           <div className="space-y-4">
             <div className="flex gap-2 justify-center">
