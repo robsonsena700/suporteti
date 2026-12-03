@@ -10,15 +10,32 @@ export type TicketLikeBase = {
 export type TicketsSortBy = "createdAt" | "user" | "location" | "responsible";
 export type TicketsSortDir = "asc" | "desc";
 
+/**
+ * Avaliação individual do atendimento: visível só para quem abriu o chamado (quem deu a nota)
+ * e para o ADMIN. O responsável e a equipe não a veem (evita constrangimento/questionamentos).
+ */
 export function canViewResolvedTicketRating(opts: {
   isAuthenticated: boolean;
   role?: string | null;
   status?: string | null;
+  isCreator?: boolean;
 }): boolean {
   if (!opts.isAuthenticated) return false;
-  if (opts.role !== "USER") return false;
   if (opts.status !== "RESOLVED" && opts.status !== "CLOSED") return false;
-  return true;
+  return opts.role === "ADMIN" || opts.isCreator === true;
+}
+
+/** Quem abriu pode avaliar: chamado resolvido, sem nota e sem ter sido o próprio responsável. */
+export function canRateResolvedTicket(opts: {
+  userId?: number | null;
+  createdById: number;
+  assignedToId?: number | null;
+  status?: string | null;
+  alreadyRated: boolean;
+}): boolean {
+  if (opts.userId == null || opts.userId !== opts.createdById) return false;
+  if (opts.assignedToId != null && opts.assignedToId === opts.userId) return false;
+  return opts.status === "RESOLVED" && !opts.alreadyRated;
 }
 
 export function canCreateTicketMessage(opts: {

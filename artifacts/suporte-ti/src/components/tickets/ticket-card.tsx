@@ -3,7 +3,7 @@ import { Link } from "wouter";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import { TicketType, UserRole, type Ticket } from "@workspace/api-client-react";
-import { Image as ImageIcon, MailCheck, Printer } from "lucide-react";
+import { Image as ImageIcon, MailCheck, Printer, Star } from "lucide-react";
 import { StatusBadge, PriorityBadge } from "@/components/ui/status-badge";
 import { cn } from "@/lib/utils";
 
@@ -14,7 +14,39 @@ export type TicketListItem = Ticket & {
   emailRequesterNotified?: boolean | null;
   /** O usuário logado é colaborador deste chamado. */
   isCollaborator?: boolean | null;
+  /** Nota da avaliação (1-5): a API só envia para quem abriu o chamado e para o ADMIN. */
+  ratingScore?: number | null;
+  /** Quem abriu ainda pode avaliar este chamado resolvido. */
+  ratingPending?: boolean | null;
 };
+
+/** Nota (visível só para quem abriu e para o ADMIN) ou convite para avaliar. */
+export function TicketRatingBadge({ ticket }: { ticket: TicketListItem }) {
+  if (ticket.ratingScore != null) {
+    const score = Math.max(0, Math.min(5, Math.round(ticket.ratingScore)));
+    const label = `Avaliação ${score}/5 (confidencial)`;
+    return (
+      <span className="inline-flex items-center gap-0.5" role="img" aria-label={label} title={label}>
+        {[1, 2, 3, 4, 5].map((n) => (
+          <Star key={n} className={cn("h-3.5 w-3.5", n <= score ? "fill-amber-400 text-amber-400" : "text-muted-foreground/40")} />
+        ))}
+      </span>
+    );
+  }
+  if (ticket.ratingPending) {
+    return (
+      <Link
+        href={`/chamados/${ticket.id}?avaliar=1`}
+        draggable={false}
+        className="inline-flex items-center gap-1 rounded-md border border-amber-300 bg-amber-50 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 hover:bg-amber-100 dark:border-amber-500/40 dark:bg-amber-500/10 dark:text-amber-200"
+        onClick={(e) => e.stopPropagation()}
+      >
+        <Star className="h-3 w-3" /> Avaliar atendimento
+      </Link>
+    );
+  }
+  return null;
+}
 
 export function hasTicketEmailSent(t: TicketListItem): boolean {
   return (t.emailSentCount ?? 0) > 0 || Boolean(t.emailSentAt);
@@ -159,6 +191,7 @@ export function TicketCard({ ticket, variant = "grid", onOpen, onOpenImage, foot
               imagem ({imageCount})
             </button>
           ) : null}
+          <TicketRatingBadge ticket={ticket} />
           {footerExtra}
         </div>
         <div className="flex items-center gap-1.5">

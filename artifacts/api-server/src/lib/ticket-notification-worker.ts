@@ -26,6 +26,7 @@ import { getAppPublicUrl } from "./password-reset";
 import {
   buildTicketNotificationEmail,
   planRecipients,
+  shouldInviteRating,
   type NotificationAuditEvent,
   type NotificationTicket,
   type NotificationUser,
@@ -134,6 +135,11 @@ export async function runTicketNotificationCycle(): Promise<{ events: number; em
       if (plan.length === 0) continue;
 
       const ticketUrl = `${baseUrl}/chamados/${ticket.id}`;
+      let alreadyRated = true;
+      if (ticket.status === "RESOLVED") {
+        const rRes = await db.execute(sql`select 1 from public.ticket_ratings where ticket_id = ${ticketId} limit 1`);
+        alreadyRated = rRes.rows.length > 0;
+      }
       let qrPng: Buffer | null = null;
       try {
         qrPng = await QRCode.toBuffer(ticketUrl, { type: "png", width: 240, margin: 1, errorCorrectionLevel: "M" });
@@ -149,6 +155,9 @@ export async function runTicketNotificationCycle(): Promise<{ events: number; em
           events: p.events,
           ticketUrl,
           qrCid: qrPng ? "qr-chamado" : null,
+          ratingUrl: shouldInviteRating({ ticket, recipientId: p.user.id, events: p.events, alreadyRated })
+            ? `${ticketUrl}?avaliar=1`
+            : null,
           timeZone: process.env.APP_TIMEZONE || "America/Sao_Paulo",
         });
         const redirectTo = String(process.env.TICKET_NOTIFY_REDIRECT_TO ?? "").trim();
