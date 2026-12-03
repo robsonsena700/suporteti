@@ -97,3 +97,19 @@ console.log("Teste unitário do módulo de chamados (cards/filtros/ordenação) 
   assert.ok(!html.includes("<script>x"));
   assert.ok(html.includes("&lt;script&gt;x&lt;/script&gt;"));
 }
+
+{
+  const us = await import(pathToFileURL(path.resolve(__dirname, "../../artifacts/suporte-ti/src/lib/user-sort.ts")).href);
+  const users = [
+    { name: "Ítalo Souza", email: "italo@x" },
+    { name: "aurean Marinho", email: "aurean@x" },
+    { name: "Robson Sena", email: "robson@redeis.app.br" },
+    { name: "Ana Paula", email: "ana@x" },
+    { name: "Davi Damasceno", email: "davi@x" },
+  ];
+  assert.deepEqual(us.sortUsersByName(users).map((u: any) => u.name), ["Ana Paula", "aurean Marinho", "Davi Damasceno", "Ítalo Souza", "Robson Sena"]);
+  assert.equal(users[0].name, "Ítalo Souza"); // não altera a lista original
+  assert.deepEqual(us.filterUsersByQuery(users, "italo").map((u: any) => u.name), ["Ítalo Souza"]);
+  assert.deepEqual(us.filterUsersByQuery(users, "REDEIS").map((u: any) => u.name), ["Robson Sena"]);
+  assert.equal(us.filterUsersByQuery(users, "  ").length, 5);
+}
