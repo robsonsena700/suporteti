@@ -46,6 +46,16 @@ function parseTicketPriority(value: unknown): "LOW" | "MEDIUM" | "HIGH" | null {
   return null;
 }
 
+/** Chamados (entre os listados) em que o usuário é colaborador. */
+async function loadCollaboratingTicketIds(userId: number, ticketIds: number[]): Promise<Set<number>> {
+  if (ticketIds.length === 0) return new Set();
+  const rows = await db
+    .select({ ticketId: ticketCollaboratorsTable.ticketId })
+    .from(ticketCollaboratorsTable)
+    .where(and(eq(ticketCollaboratorsTable.userId, userId), inArray(ticketCollaboratorsTable.ticketId, ticketIds)));
+  return new Set(rows.map((r) => r.ticketId));
+}
+
 function parseBooleanQuery(value: unknown): boolean | null {
   if (value === "1" || value === "true") return true;
   if (value === "0" || value === "false") return false;
@@ -130,10 +140,12 @@ router.get("/tickets", requireAuth, requireActive, async (req, res): Promise<voi
   const dbWhereClauses: any[] = [];
   if (whereClauses.length > 0) dbWhereClauses.push(and(...whereClauses));
   if (parsedMine === true) {
+    // "Meus chamados": os que abri, os que estão comigo e os em que fui chamado como colaborador.
     dbWhereClauses.push(
       or(
         eq(ticketsTable.createdById, user.userId),
         eq(ticketsTable.assignedToId, user.userId),
+        sql`exists(select 1 from public.ticket_collaborators tc where tc.ticket_id = ${ticketsTable.id} and tc.user_id = ${user.userId})`,
       ),
     );
   }
@@ -178,6 +190,7 @@ router.get("/tickets", requireAuth, requireActive, async (req, res): Promise<voi
     gestorOwners.forEach((r) => ownersWithCoordinator.add(r.gestorId));
   }
   const emailSummary = await loadTicketEmailSummary(allTickets.map((t) => t.id));
+  const collaboratingIds = await loadCollaboratingTicketIds(user.userId, allTickets.map((t) => t.id));
   const result = allTickets.map(t => ({
     id: t.id,
     title: t.title,
@@ -199,6 +212,7 @@ router.get("/tickets", requireAuth, requireActive, async (req, res): Promise<voi
     emailSentAt: emailSummary.get(t.id)?.lastSentAt ?? null,
     emailSentCount: emailSummary.get(t.id)?.count ?? 0,
     emailRequesterNotified: emailSummary.get(t.id)?.requesterNotified ?? false,
+    isCollaborator: collaboratingIds.has(t.id),
     createdBy: t.createdBy ? {
       id: t.createdBy.id,
       name: t.createdBy.name,
@@ -277,10 +291,12 @@ router.get("/tickets/resolved", requireAuth, requireActive, async (req, res): Pr
   const dbWhereClauses: any[] = [];
   if (whereClauses.length > 0) dbWhereClauses.push(and(...whereClauses));
   if (parsedMine === true) {
+    // "Meus chamados": os que abri, os que estão comigo e os em que fui chamado como colaborador.
     dbWhereClauses.push(
       or(
         eq(ticketsTable.createdById, user.userId),
         eq(ticketsTable.assignedToId, user.userId),
+        sql`exists(select 1 from public.ticket_collaborators tc where tc.ticket_id = ${ticketsTable.id} and tc.user_id = ${user.userId})`,
       ),
     );
   }
@@ -313,6 +329,7 @@ router.get("/tickets/resolved", requireAuth, requireActive, async (req, res): Pr
   });
 
   const emailSummary = await loadTicketEmailSummary(allTickets.map((t) => t.id));
+  const collaboratingIds = await loadCollaboratingTicketIds(user.userId, allTickets.map((t) => t.id));
   const result = allTickets.map(t => ({
     id: t.id,
     title: t.title,
@@ -332,6 +349,7 @@ router.get("/tickets/resolved", requireAuth, requireActive, async (req, res): Pr
     emailSentAt: emailSummary.get(t.id)?.lastSentAt ?? null,
     emailSentCount: emailSummary.get(t.id)?.count ?? 0,
     emailRequesterNotified: emailSummary.get(t.id)?.requesterNotified ?? false,
+    isCollaborator: collaboratingIds.has(t.id),
     createdBy: t.createdBy ? {
       id: t.createdBy.id,
       name: t.createdBy.name,
