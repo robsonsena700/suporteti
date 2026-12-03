@@ -50,6 +50,9 @@ assert.deepEqual(planKanbanMove(base, "IN_PROGRESS", coord, NOW), { kind: "updat
 assert.equal(planKanbanMove({ ...base, assignedToId: 9, assignedTo: { id: 9, role: "ANALYST" } }, "IN_PROGRESS", coord, NOW).kind, "blocked");
 assert.equal(planKanbanMove(base, "IN_PROGRESS", gestor, NOW).kind, "blocked");
 assert.equal(planKanbanMove({ ...base, createdById: 4 }, "IN_PROGRESS", gestor, NOW).kind, "update");
+// Colaborador do chamado (vem na listagem como isCollaborator) pode mover
+assert.equal(planKanbanMove({ ...base, assignedToId: 9, assignedTo: { id: 9, role: "ANALYST" }, isCollaborator: true }, "IN_PROGRESS", coord, NOW).kind, "update");
+assert.equal(planKanbanMove({ ...base, isCollaborator: true }, "IN_PROGRESS", gestor, NOW).kind, "update");
 
 // Sem responsável válido: só pode ir para Abertos
 const noAssignee = { ...base, status: "IN_PROGRESS", assignedToId: null, assignedTo: null };

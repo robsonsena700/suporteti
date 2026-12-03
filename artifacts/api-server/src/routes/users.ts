@@ -452,18 +452,21 @@ router.get("/users/assignable", requireAuth, requireActive, requireRoles("ADMIN"
     ),
   );
 
+  // Carga de chamados em aberto por responsável numa única consulta (antes: 1 consulta por usuário).
   const openStatuses = ["OPEN", "IN_PROGRESS", "AWAITING_CUSTOMER", "IN_DEVELOPMENT"] as const;
-  const withLoad = await Promise.all(assignable.map(async (u) => {
-    const assigned = await db.select({ id: ticketsTable.id }).from(ticketsTable).where(
-      and(eq(ticketsTable.assignedToId, u.id), inArray(ticketsTable.status, [...openStatuses])),
-    );
-    return {
-      ...u,
-      assignedOpenTickets: assigned.length,
-    };
-  }));
+  const ids = assignable.map((u) => u.id);
+  const loadRows = ids.length === 0
+    ? []
+    : await db
+      .select({ assignedToId: ticketsTable.assignedToId, total: sql<number>`count(*)::int` })
+      .from(ticketsTable)
+      .where(and(inArray(ticketsTable.assignedToId, ids), inArray(ticketsTable.status, [...openStatuses])))
+      .groupBy(ticketsTable.assignedToId);
+  const loadById = new Map(loadRows.map((r) => [Number(r.assignedToId), Number(r.total)]));
+  const withLoad = assignable.map((u) => ({ ...u, assignedOpenTickets: loadById.get(u.id) ?? 0 }));
 
-  withLoad.sort((a, b) => a.assignedOpenTickets - b.assignedOpenTickets || a.name.localeCompare(b.name, "pt-BR"));
+  // Ordem alfabética (pt-BR, sem diferenciar acentos/maiúsculas).
+  withLoad.sort((a, b) => a.name.localeCompare(b.name, "pt-BR", { sensitivity: "base" }));
   res.json(withLoad);
 });
 

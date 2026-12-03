@@ -33,6 +33,8 @@ export type KanbanTicket = {
   assignedToId?: number | null;
   assignedTo?: { id?: number | null; role?: string | null } | null;
   updatedAt?: string | Date | null;
+  /** Vem da listagem: o usuário logado é colaborador do chamado. */
+  isCollaborator?: boolean | null;
 };
 
 export type KanbanActor = { id: number; role: string };
@@ -56,10 +58,14 @@ export function hasValidKanbanAssignee(t: KanbanTicket): boolean {
   return assigneeId(t) != null && ASSIGNEE_ROLES.has(role);
 }
 
-/** Mesma regra de "pode interagir" da tela de detalhe (colaboradores não vêm na listagem). */
+/** Mesma regra de "pode interagir" da tela de detalhe (inclui colaboradores do chamado). */
 export function canActorInteract(t: KanbanTicket, actor: KanbanActor): boolean {
   const role = actor.role.toUpperCase();
-  return role === "ADMIN" || role === "ANALYST" || ownerId(t) === actor.id || assigneeId(t) === actor.id;
+  return role === "ADMIN"
+    || role === "ANALYST"
+    || ownerId(t) === actor.id
+    || assigneeId(t) === actor.id
+    || t.isCollaborator === true;
 }
 
 export function canActorReopenClosed(t: KanbanTicket, actor: KanbanActor, now: number = Date.now()): boolean {
@@ -84,7 +90,7 @@ export function planKanbanMove(
     return { kind: "blocked", reason: "Seu perfil não permite alterar o status dos chamados." };
   }
   if (!canActorInteract(ticket, actor)) {
-    return { kind: "blocked", reason: "Você não participa deste chamado. Abra o chamado para colaborar ou peça a atribuição." };
+    return { kind: "blocked", reason: "Você não participa deste chamado. Peça para ser adicionado como colaborador ou a atribuição." };
   }
   if (source === "CLOSED" && !canActorReopenClosed(ticket, actor, now)) {
     return { kind: "blocked", reason: "Reabertura permitida apenas para Admin/Analista em até 24h após o cancelamento." };

@@ -12,6 +12,8 @@ export type TicketListItem = Ticket & {
   emailSentAt?: string | null;
   emailSentCount?: number | null;
   emailRequesterNotified?: boolean | null;
+  /** O usuário logado é colaborador deste chamado. */
+  isCollaborator?: boolean | null;
 };
 
 export function hasTicketEmailSent(t: TicketListItem): boolean {
@@ -118,11 +120,16 @@ export function TicketCard({ ticket, variant = "grid", onOpen, onOpenImage, foot
             <PriorityBadge priority={ticket.priority} />
           </div>
         </div>
-        {noCoordinator || ticket.createdBy?.role === UserRole.GESTOR ? (
+        {noCoordinator || ticket.createdBy?.role === UserRole.GESTOR || ticket.isCollaborator ? (
           <div className="mt-1.5 flex flex-wrap gap-1">
             {noCoordinator ? (
               <span className="rounded-full border border-amber-400/50 bg-amber-50 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:bg-amber-500/10 dark:text-amber-300">
                 Sem coordenador
+              </span>
+            ) : null}
+            {ticket.isCollaborator ? (
+              <span className="rounded-full border border-sky-300/60 bg-sky-50 px-2 py-0.5 text-[10px] font-semibold text-sky-700 dark:bg-sky-500/10 dark:text-sky-300">
+                Você colabora
               </span>
             ) : null}
             {ticket.createdBy?.role === UserRole.GESTOR ? (
