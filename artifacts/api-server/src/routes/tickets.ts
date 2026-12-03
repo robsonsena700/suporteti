@@ -10,6 +10,7 @@ import { canReopenClosedTicket, REOPEN_WINDOW_HOURS } from "../lib/ticket-reopen
 import { canReceiveReassign, requiresStaffAssigneeForStatus } from "../lib/ticket-reassign-policy";
 import { parseExpectedStatus, parseListLimit, TICKET_STATUS_CONFLICT_MESSAGE } from "../lib/ticket-status-concurrency";
 import { loadTicketEmailSummary } from "../lib/ticket-email-deliveries";
+import { canRateTicket, canViewTicketRating, isRatingPending } from "../lib/ticket-rating-policy";
 import { validateMunicipalityForUf } from "../lib/ibge";
 import { logger } from "../lib/logger";
 import { createInMemoryRateLimiter } from "../lib/rate-limit";
@@ -44,6 +45,16 @@ function parseTicketStatus(value: unknown): "OPEN" | "IN_PROGRESS" | "AWAITING_C
 function parseTicketPriority(value: unknown): "LOW" | "MEDIUM" | "HIGH" | null {
   if (value === "LOW" || value === "MEDIUM" || value === "HIGH") return value;
   return null;
+}
+
+/** Nota (1-5) das avaliações dos chamados informados. */
+async function loadRatingsForTickets(ticketIds: number[]): Promise<Map<number, number>> {
+  if (ticketIds.length === 0) return new Map();
+  const rows = await db
+    .select({ ticketId: ticketRatingsTable.ticketId, rating: ticketRatingsTable.rating })
+    .from(ticketRatingsTable)
+    .where(inArray(ticketRatingsTable.ticketId, ticketIds));
+  return new Map(rows.map((r) => [r.ticketId, r.rating]));
 }
 
 /** Chamados (entre os listados) em que o usuário é colaborador. */
@@ -191,6 +202,7 @@ router.get("/tickets", requireAuth, requireActive, async (req, res): Promise<voi
   }
   const emailSummary = await loadTicketEmailSummary(allTickets.map((t) => t.id));
   const collaboratingIds = await loadCollaboratingTicketIds(user.userId, allTickets.map((t) => t.id));
+  const ratingsByTicket = await loadRatingsForTickets(allTickets.filter((t) => t.status === "RESOLVED" || t.status === "CLOSED").map((t) => t.id));
   const result = allTickets.map(t => ({
     id: t.id,
     title: t.title,
@@ -213,6 +225,9 @@ router.get("/tickets", requireAuth, requireActive, async (req, res): Promise<voi
     emailSentCount: emailSummary.get(t.id)?.count ?? 0,
     emailRequesterNotified: emailSummary.get(t.id)?.requesterNotified ?? false,
     isCollaborator: collaboratingIds.has(t.id),
+    // Nota visível só para quem abriu e para o ADMIN; "ratingPending" só para quem pode avaliar.
+    ratingScore: canViewTicketRating(t, { userId: user.userId, role: user.role }) ? (ratingsByTicket.get(t.id) ?? null) : null,
+    ratingPending: isRatingPending(t, { userId: user.userId, role: user.role }, ratingsByTicket.has(t.id)),
     createdBy: t.createdBy ? {
       id: t.createdBy.id,
       name: t.createdBy.name,
@@ -330,6 +345,7 @@ router.get("/tickets/resolved", requireAuth, requireActive, async (req, res): Pr
 
   const emailSummary = await loadTicketEmailSummary(allTickets.map((t) => t.id));
   const collaboratingIds = await loadCollaboratingTicketIds(user.userId, allTickets.map((t) => t.id));
+  const ratingsByTicket = await loadRatingsForTickets(allTickets.filter((t) => t.status === "RESOLVED" || t.status === "CLOSED").map((t) => t.id));
   const result = allTickets.map(t => ({
     id: t.id,
     title: t.title,
@@ -350,6 +366,9 @@ router.get("/tickets/resolved", requireAuth, requireActive, async (req, res): Pr
     emailSentCount: emailSummary.get(t.id)?.count ?? 0,
     emailRequesterNotified: emailSummary.get(t.id)?.requesterNotified ?? false,
     isCollaborator: collaboratingIds.has(t.id),
+    // Nota visível só para quem abriu e para o ADMIN; "ratingPending" só para quem pode avaliar.
+    ratingScore: canViewTicketRating(t, { userId: user.userId, role: user.role }) ? (ratingsByTicket.get(t.id) ?? null) : null,
+    ratingPending: isRatingPending(t, { userId: user.userId, role: user.role }, ratingsByTicket.has(t.id)),
     createdBy: t.createdBy ? {
       id: t.createdBy.id,
       name: t.createdBy.name,
@@ -532,10 +551,6 @@ router.get("/tickets/:id", requireAuth, requireActive, async (req, res): Promise
 
 router.post("/tickets/:id/rate", requireAuth, requireActive, async (req, res): Promise<void> => {
   const user = req.user!;
-  if (user.role !== "USER") {
-    res.status(403).json({ error: "Apenas usuário padrão pode avaliar chamados" });
-    return;
-  }
   const raw = Array.isArray(req.params.id) ? req.params.id[0] : req.params.id;
   const ticketId = parseInt(raw, 10);
 
@@ -550,13 +565,13 @@ router.post("/tickets/:id/rate", requireAuth, requireActive, async (req, res): P
     return;
   }
 
-  if (ticket.createdById !== user.userId) {
-    res.status(403).json({ error: "Apenas o criador do chamado pode avaliá-lo" });
-    return;
-  }
-
-  if (ticket.status !== "RESOLVED") {
-    res.status(400).json({ error: "Chamado deve estar resolvido para ser avaliado" });
+  const [already] = await db
+    .select({ id: ticketRatingsTable.id })
+    .from(ticketRatingsTable)
+    .where(eq(ticketRatingsTable.ticketId, ticketId));
+  const decision = canRateTicket(ticket, { userId: user.userId, role: user.role }, Boolean(already));
+  if (!decision.ok) {
+    res.status(decision.status).json({ error: decision.error });
     return;
   }
 

@@ -195,6 +195,29 @@ function formatDateTime(d: Date, timeZone: string): string {
   return s.replace(", ", " às ");
 }
 
+/** O lote de eventos contém a passagem do chamado para Resolvido. */
+export function eventsResolveTicket(events: NotificationAuditEvent[]): boolean {
+  return events.some((e) => e.type === "TICKET_UPDATED" && /(^|\n)\s*status:\s*\w+\s*->\s*RESOLVED\s*($|\n)/.test(String(e.detail ?? "")));
+}
+
+/**
+ * Convite para avaliar: só para quem abriu, quando o lote resolve o chamado, ainda não há
+ * avaliação e quem abriu não é o próprio responsável (autoavaliação bloqueada).
+ */
+export function shouldInviteRating(args: {
+  ticket: NotificationTicket;
+  recipientId: number;
+  events: NotificationAuditEvent[];
+  alreadyRated: boolean;
+}): boolean {
+  const { ticket } = args;
+  return args.recipientId === ticket.createdById
+    && ticket.status === "RESOLVED"
+    && !args.alreadyRated
+    && ticket.assignedToId !== ticket.createdById
+    && eventsResolveTicket(args.events);
+}
+
 export function buildTicketNotificationEmail(args: {
   recipient: NotificationUser;
   isRequester: boolean;
@@ -204,6 +227,8 @@ export function buildTicketNotificationEmail(args: {
   /** cid da imagem do QR Code anexada ao e-mail (opcional) */
   qrCid?: string | null;
   timeZone?: string;
+  /** Link para avaliar o atendimento (só quando shouldInviteRating). */
+  ratingUrl?: string | null;
 }): { subject: string; text: string; html: string; trackingId: string } {
   const { ticket, recipient } = args;
   const tz = args.timeZone ?? "America/Sao_Paulo";
@@ -228,6 +253,7 @@ export function buildTicketNotificationEmail(args: {
     `Data e hora: ${when}\n` +
     `Realizado por: ${who}\n\n` +
     `O que mudou:\n${lines.map((l) => `- ${l}`).join("\n")}\n\n` +
+    (args.ratingUrl ? `Seu chamado foi resolvido. Avalie o atendimento (leva menos de 1 minuto): ${args.ratingUrl}\n\n` : "") +
     `Para ver os detalhes, acesse: ${args.ticketUrl}\n\n` +
     `Por segurança, o conteúdo das mensagens e os anexos não são enviados por e-mail; ` +
     `ficam disponíveis apenas mediante login na plataforma SuporteTI.\n` +
@@ -266,6 +292,14 @@ export function buildTicketNotificationEmail(args: {
     `<div style="color:${muted};font-size:11px;text-transform:uppercase;letter-spacing:.4px;margin-bottom:6px">Resumo da alteração</div>` +
     lines.map((l) => `<div style="font-size:14px;line-height:1.5">• ${escapeHtml(l)}</div>`).join("") +
     `</div>` +
+    (args.ratingUrl
+      ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#fffbeb;border:1px solid #fde68a;border-radius:10px;margin:0 0 16px"><tr><td style="padding:18px">` +
+        `<div style="font:700 16px Arial,Helvetica,sans-serif;color:#111827">Como foi o atendimento?</div>` +
+        `<p style="margin:6px 0 12px;color:${muted};font-size:13px;line-height:1.5">Seu chamado foi resolvido. Sua avaliação é confidencial e ajuda a melhorar o suporte.</p>` +
+        `<div style="font-size:24px;letter-spacing:4px;color:#f59e0b;margin-bottom:12px">&#9733;&#9733;&#9733;&#9733;&#9733;</div>` +
+        `<a href="${escapeHtml(args.ratingUrl)}" style="display:inline-block;background:#f59e0b;color:#111827;text-decoration:none;font:700 14px Arial,Helvetica,sans-serif;padding:12px 22px;border-radius:8px">Avaliar atendimento</a>` +
+        `</td></tr></table>`
+      : "") +
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" style="background:#f6f8fb;border:1px solid #e5e9f0;border-radius:10px"><tr>` +
     `<td valign="middle" style="padding:18px">` +
     `<a href="${escapeHtml(args.ticketUrl)}" style="display:inline-block;background:${navy};color:#ffffff;text-decoration:none;font:700 14px Arial,Helvetica,sans-serif;padding:12px 22px;border-radius:8px">Visualizar Chamado #${ticket.id}</a>` +

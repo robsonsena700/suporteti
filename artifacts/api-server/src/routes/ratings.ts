@@ -1,17 +1,13 @@
 import { Router, type IRouter } from "express";
 import { db, ticketRatingsTable, ticketsTable } from "@workspace/db";
 import { eq } from "drizzle-orm";
-import { requireAuth, requireActive, requireRoles } from "../middlewares/auth";
-import { enforceTicketAccess } from "../lib/access";
+import { requireAuth, requireActive } from "../middlewares/auth";
+import { canViewTicketRating } from "../lib/ticket-rating-policy";
 
 const router: IRouter = Router();
 
 router.get("/tickets/:ticketId/rating", requireAuth, requireActive, async (req, res): Promise<void> => {
   const user = req.user!;
-  if (user.role !== "USER") {
-    res.status(403).json({ error: "Acesso negado" });
-    return;
-  }
   const raw = Array.isArray(req.params.ticketId) ? req.params.ticketId[0] : req.params.ticketId;
   const ticketId = parseInt(raw, 10);
 
@@ -25,7 +21,8 @@ router.get("/tickets/:ticketId/rating", requireAuth, requireActive, async (req, 
     res.status(404).json({ error: "Chamado não encontrado" });
     return;
   }
-  if (!(await enforceTicketAccess(user, ticket, "ratings:get"))) {
+  // Só quem abriu (quem deu a nota) e o ADMIN veem a avaliação individual.
+  if (!canViewTicketRating(ticket, { userId: user.userId, role: user.role })) {
     res.status(403).json({ error: "Acesso negado" });
     return;
   }
@@ -42,6 +39,7 @@ router.get("/tickets/:ticketId/rating", requireAuth, requireActive, async (req, 
     userId: ticket.createdById,
     score: rating.rating,
     feedback: rating.comment ?? null,
+    reasonLowRating: rating.reasonLowRating ?? null,
     createdAt: rating.createdAt,
   });
 });
