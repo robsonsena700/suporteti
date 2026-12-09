@@ -1,11 +1,12 @@
 import { sql } from "drizzle-orm";
 import {
-  bigserial, boolean, check, index, integer, jsonb, pgTable, serial, smallint, text, timestamp, unique,
+  bigserial, boolean, check, index, integer, jsonb, pgTable, serial, smallint, text, timestamp, unique, uniqueIndex,
 } from "drizzle-orm/pg-core";
 import { usersTable } from "./users";
 import { ticketsTable } from "./tickets";
+import { messagesTable } from "./messages";
 
-// Espelho de lib/db/migrations/0022_respostas_rapidas_base_conhecimento.sql (produção usa a migração).
+// Espelho das migrações 0022 e 0023 (produção usa as migrações).
 
 export const knowledgeDocumentsTable = pgTable(
   "knowledge_documents",
@@ -19,6 +20,8 @@ export const knowledgeDocumentsTable = pgTable(
     sha256: text("sha256").notNull().unique(),
     data: text("data").notNull(),
     pageCount: integer("page_count"),
+    sourceTicketId: integer("source_ticket_id").references(() => ticketsTable.id, { onDelete: "set null" }),
+    sourceMessageId: integer("source_message_id").references(() => messagesTable.id, { onDelete: "set null" }),
     analysis: jsonb("analysis").notNull().default(sql`'{}'::jsonb`),
     status: text("status").notNull().default("PENDENTE"),
     uploadedById: integer("uploaded_by_id").references(() => usersTable.id, { onDelete: "set null" }),
@@ -30,10 +33,11 @@ export const knowledgeDocumentsTable = pgTable(
   },
   (t) => [
     check("knowledge_documents_title_check", sql`char_length(${t.title}) BETWEEN 3 AND 200`),
-    check("knowledge_documents_source_type_check", sql`${t.sourceType} IN ('MD', 'PDF')`),
+    check("knowledge_documents_source_type_check", sql`${t.sourceType} IN ('MD', 'PDF', 'INTERACAO')`),
     check("knowledge_documents_size_bytes_check", sql`${t.sizeBytes} > 0`),
     check("knowledge_documents_status_check", sql`${t.status} IN ('PENDENTE', 'APROVADO', 'REJEITADO')`),
     index("knowledge_documents_status_idx").on(t.status, t.createdAt.desc()),
+    uniqueIndex("knowledge_documents_source_message_uq").on(t.sourceMessageId).where(sql`${t.sourceMessageId} IS NOT NULL`),
   ],
 );
 

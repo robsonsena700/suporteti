@@ -62,7 +62,8 @@ export type KnowledgeAnalysis = {
   personalDataTotal: number; aiInstructions: string[]; suggestedKeywords: string[]; warnings: string[];
 };
 export type KnowledgeDocument = {
-  id: number; title: string; filename: string; sourceType: "MD" | "PDF"; sizeBytes: number; pageCount: number | null;
+  id: number; title: string; filename: string; sourceType: KnowledgeSourceType; sizeBytes: number; pageCount: number | null;
+  sourceTicketId: number | null;
   analysis: KnowledgeAnalysis; status: KnowledgeStatus; uploadedById: number | null; uploadedByName: string | null;
   reviewedByName: string | null; reviewedAt: string | null; reviewNote: string | null; createdAt: string; sectionCount: number;
   canApprove: boolean; canEdit: boolean; canDelete: boolean;
@@ -70,6 +71,8 @@ export type KnowledgeDocument = {
 export type KnowledgeSection = { id: number; position: number; heading: string; content: string; keywords: string[]; templateCount: number };
 export type KnowledgeDocumentDetail = KnowledgeDocument & { sections: KnowledgeSection[] };
 
+export type KnowledgeSourceType = "MD" | "PDF" | "INTERACAO";
+export const KB_SOURCE_LABEL: Record<KnowledgeSourceType, string> = { MD: "Markdown", PDF: "PDF", INTERACAO: "Interação" };
 export const KB_STATUS_LABEL: Record<KnowledgeStatus, string> = { PENDENTE: "Pendente", APROVADO: "Aprovado", REJEITADO: "Rejeitado" };
 export const KB_ACCEPT = ".md,.markdown,.pdf,text/markdown,application/pdf";
 export const KB_MAX_FILE_SIZE = 10 * 1024 * 1024;
@@ -166,6 +169,11 @@ export function sendQuickReplyEvent(args: { ticketId: number; event: "INSERTED" 
 
 export function searchKnowledge(q: string, signal?: AbortSignal) {
   return customFetch<KnowledgeHit[]>(`/api/quick-replies/knowledge-search?q=${encodeURIComponent(q)}`, { signal });
+}
+
+/** "Enviar para revisão": a resposta do atendente vira documento PENDENTE na base de conhecimento. */
+export function submitMessageForReview(messageId: number) {
+  return customFetch<KnowledgeDocument>("/api/knowledge/from-message", json("POST", { messageId }));
 }
 
 export function getKnowledgeSection(id: number) {

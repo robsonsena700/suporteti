@@ -103,6 +103,17 @@ await rejects("fake.pdf", Buffer.from("%PDF-1.4\nlixo sem estrutura"), /./);
 const blank = await PDFDocument.create(); blank.addPage();
 await rejects("scan.pdf", Buffer.from(await blank.save()), /digitalizado/);
 
+// ── resposta de atendimento -> conhecimento ──────────────────────────────────
+const plain = qr.htmlToPlainText("<p>Olá, realize alguns testes:</p><ol><li>verifique a internet</li><li>Ctrl+Shift+R</li></ol><p>Me avise &amp; aguarde<br>obrigado</p><script>x()</script>");
+assert.ok(plain.includes("Olá, realize alguns testes:\n- verifique a internet\n- Ctrl+Shift+R"), plain);
+assert.ok(plain.includes("Me avise & aguarde\nobrigado") && !plain.includes("<") && !plain.includes("x()"), plain);
+const ik = qr.buildInteractionKnowledge({ ticketId: 1807, title: "falha no sistema hospital", description: "Sistema não abre a tela de internação.", answer: plain });
+assert.equal(ik.title, "Chamado #1807 — falha no sistema hospital");
+assert.equal(ik.sections.length, 1);
+assert.ok(ik.sections[0].content.startsWith("Situação relatada:\nSistema não abre"));
+assert.ok(ik.sections[0].content.includes("Resposta do atendimento:\nOlá, realize"));
+assert.ok(ik.sections[0].keywords.length > 0);
+
 // ── RAG: validação do endereço ───────────────────────────────────────────────
 assert.deepEqual(rag.validateRagBaseUrl(""), { ok: true, value: null });
 assert.equal(rag.validateRagBaseUrl("https://rag.interno.com/").value, "https://rag.interno.com");

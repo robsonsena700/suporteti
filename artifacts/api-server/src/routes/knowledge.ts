@@ -1,11 +1,16 @@
 import { Router, type IRouter, type Request, type Response, type NextFunction } from "express";
 import multer from "multer";
-import { db, securityAuditLogsTable } from "@workspace/db";
-import { sql } from "drizzle-orm";
+import { createHash } from "node:crypto";
+import { db, securityAuditLogsTable, ticketsTable } from "@workspace/db";
+import { eq, sql } from "drizzle-orm";
+import { enforceTicketAccess } from "../lib/access";
 import { requireActive, requireAuth, requireRoles } from "../middlewares/auth";
 import { createInMemoryRateLimiter } from "../lib/rate-limit";
 import { logger } from "../lib/logger";
-import { KB_APPROVER_ROLES, QR_EDITOR_ROLES, extractKeywords, plainKnowledgeText, redactPersonalData } from "../lib/quick-replies";
+import {
+  KB_APPROVER_ROLES, QR_EDITOR_ROLES, QR_STAFF_ROLES, analyzeKnowledge, buildInteractionKnowledge, extractKeywords, htmlToPlainText,
+  plainKnowledgeText, redactPersonalData,
+} from "../lib/quick-replies";
 import { KB_ALLOWED_EXTENSIONS, KB_MAX_FILE_SIZE, KnowledgeImportError, knowledgeExtension, parseKnowledgeFile } from "../lib/knowledge-import";
 
 const router: IRouter = Router();
@@ -56,6 +61,7 @@ async function audit(req: Request, eventType: string, detail: string): Promise<v
 type DocRow = {
   id: number; title: string; filename: string; source_type: string; size_bytes: number; page_count: number | null;
   analysis: unknown; status: string; uploaded_by_id: number | null; uploaded_by_name: string | null;
+  source_ticket_id: number | null;
   reviewed_by_name: string | null; reviewed_at: string | null; review_note: string | null; created_at: string; sections: number;
 };
 
@@ -76,6 +82,7 @@ function mapDoc(r: DocRow, viewerId: number, viewerRole: string) {
     reviewNote: r.review_note,
     createdAt: r.created_at,
     sectionCount: Number(r.sections),
+    sourceTicketId: r.source_ticket_id == null ? null : Number(r.source_ticket_id),
     canApprove: r.status === "PENDENTE" && KB_APPROVER_ROLES.includes(viewerRole) && r.uploaded_by_id !== viewerId,
     canEdit: r.status === "PENDENTE",
     canDelete: viewerRole === "ADMIN" || (r.uploaded_by_id === viewerId && r.status !== "APROVADO"),
@@ -84,7 +91,7 @@ function mapDoc(r: DocRow, viewerId: number, viewerRole: string) {
 
 const DOC_SELECT = sql`
   select d.id, d.title, d.filename, d.source_type, d.size_bytes, d.page_count, d.analysis, d.status,
-         d.uploaded_by_id, uu.name as uploaded_by_name, ru.name as reviewed_by_name, d.reviewed_at, d.review_note,
+         d.uploaded_by_id, uu.name as uploaded_by_name, d.source_ticket_id, ru.name as reviewed_by_name, d.reviewed_at, d.review_note,
          d.created_at, (select count(*)::int from public.knowledge_sections s where s.document_id = d.id) as sections
   from public.knowledge_documents d
   left join public.users uu on uu.id = d.uploaded_by_id
@@ -175,10 +182,61 @@ router.get("/knowledge/documents/:id/file", requireAuth, requireActive, requireR
   if (!row) { res.status(404).json({ error: "Documento não encontrado" }); return; }
   const buf = Buffer.from(row.data, "base64");
   res.setHeader("Content-Type", row.source_type === "PDF" ? "application/pdf" : "text/plain; charset=utf-8");
+  // Respostas de interação são texto: baixa como .txt.
   res.setHeader("Content-Disposition", `attachment; filename*=UTF-8''${encodeURIComponent(row.filename)}`);
   res.setHeader("X-Content-Type-Options", "nosniff");
   res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
   res.send(buf);
+});
+
+// ── Resposta de atendimento enviada para revisão ("Enviar para revisão" no chamado) ──
+
+const reviewLimiter = createInMemoryRateLimiter({ windowMs: 60 * 60_000, max: 60 });
+
+router.post("/knowledge/from-message", requireAuth, requireActive, requireRoles(...QR_STAFF_ROLES), async (req, res): Promise<void> => {
+  const u = req.user!;
+  if (!reviewLimiter.check(String(u.userId)).allowed) { res.status(429).json({ error: "Muitos envios para revisão. Tente mais tarde." }); return; }
+  const messageId = intParam((req.body as { messageId?: unknown } | undefined)?.messageId);
+  if (!messageId) { res.status(400).json({ error: "Mensagem inválida." }); return; }
+  const m = await db.execute(sql`select id, ticket_id, sender_id, message from public.messages where id = ${messageId}`);
+  const msg = m.rows[0] as { id: number; ticket_id: number; sender_id: number; message: string } | undefined;
+  if (!msg) { res.status(404).json({ error: "Mensagem não encontrada." }); return; }
+  if (Number(msg.sender_id) !== u.userId) { res.status(403).json({ error: "Só é possível enviar para revisão as suas próprias respostas." }); return; }
+  const [ticket] = await db.select().from(ticketsTable).where(eq(ticketsTable.id, Number(msg.ticket_id)));
+  if (!ticket) { res.status(404).json({ error: "Chamado não encontrado." }); return; }
+  if (!(await enforceTicketAccess(u, ticket, "messages:list"))) { res.status(403).json({ error: "Acesso negado." }); return; }
+
+  const answer = htmlToPlainText(String(msg.message ?? ""));
+  if (answer.length < 20) { res.status(400).json({ error: "A resposta é curta demais para virar conhecimento (mínimo 20 caracteres)." }); return; }
+  const kn = buildInteractionKnowledge({ ticketId: ticket.id, title: ticket.title, description: ticket.description, answer });
+  const analysis = analyzeKnowledge(kn.sections, ["Resposta de atendimento enviada a partir do chamado; revise se é aplicável a outros casos."]);
+  const raw = Buffer.from(kn.text, "utf8");
+  const sha256 = createHash("sha256").update(`msg:${messageId}:`).update(raw).digest("hex");
+  try {
+    const id = await db.transaction(async (tx) => {
+      const ins = await tx.execute(sql`
+        insert into public.knowledge_documents (title, filename, source_type, mime_type, size_bytes, sha256, data, analysis, uploaded_by_id, source_ticket_id, source_message_id)
+        values (${kn.title}, ${`chamado-${ticket.id}-resposta-${messageId}.txt`}, 'INTERACAO', 'text/plain', ${raw.length}, ${sha256},
+                ${raw.toString("base64")}, ${JSON.stringify(analysis)}::jsonb, ${u.userId}, ${ticket.id}, ${messageId})
+        returning id
+      `);
+      const docId = Number((ins.rows[0] as { id: number }).id);
+      for (const [i, s] of kn.sections.entries()) {
+        await tx.execute(sql`
+          insert into public.knowledge_sections (document_id, position, heading, content, keywords)
+          values (${docId}, ${i + 1}, ${s.heading}, ${s.content}, ${textArray(s.keywords)})
+        `);
+      }
+      return docId;
+    });
+    await audit(req, "KNOWLEDGE_INTERACTION_SUBMITTED", `Documento #${id}: resposta da mensagem #${messageId} do chamado #${ticket.id}`);
+    const doc = await loadDoc(id);
+    res.status(201).json(mapDoc(doc!, u.userId, u.role));
+  } catch (err) {
+    const code = (err as { code?: string; cause?: { code?: string } })?.code ?? (err as { cause?: { code?: string } })?.cause?.code;
+    if (code === "23505") { res.status(409).json({ error: "Esta resposta já foi enviada para revisão." }); return; }
+    throw err;
+  }
 });
 
 async function requirePendingDoc(id: number, res: Response): Promise<DocRow | null> {

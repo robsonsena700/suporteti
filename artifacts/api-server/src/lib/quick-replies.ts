@@ -326,3 +326,30 @@ export function analyzeKnowledge(sections: KnowledgeSectionDraft[], extraWarning
     warnings,
   };
 }
+
+// ── Respostas de atendimento como conhecimento ───────────────────────────────
+
+/** HTML de mensagem do chamado -> texto com quebras de linha preservadas. */
+export function htmlToPlainText(html: string): string {
+  return plainKnowledgeText(
+    html
+      .replace(/<\s*br\s*\/?>/gi, "\n")
+      .replace(/<\/(p|div|li|h[1-6]|blockquote|pre)\s*>/gi, "\n")
+      .replace(/<li[^>]*>/gi, "- ")
+      .replace(/&nbsp;/g, " ").replace(/&lt;/g, "<").replace(/&gt;/g, ">").replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, "&"),
+  ).replace(/[ \t]+\n/g, "\n");
+}
+
+/** Monta o documento da base a partir do problema relatado e da resposta do atendente. */
+export function buildInteractionKnowledge(args: { ticketId: number; title: string; description: string; answer: string }) {
+  const title = `Chamado #${args.ticketId} — ${args.title}`.replace(/\s+/g, " ").trim().slice(0, 200);
+  const problem = plainKnowledgeText(args.description).slice(0, 3000);
+  const answer = args.answer.slice(0, KB_SECTION_MAX_CHARS);
+  const content = `Situação relatada:\n${problem}\n\nResposta do atendimento:\n${answer}`;
+  const heading = args.title.replace(/\s+/g, " ").trim().slice(0, 200) || title;
+  return {
+    title: title.length >= 3 ? title : "Resposta de atendimento",
+    text: content,
+    sections: [{ heading, content, keywords: extractKeywords(`${heading} ${heading} ${problem} ${answer}`, 8) }],
+  };
+}

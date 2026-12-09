@@ -11,7 +11,8 @@ import {
 } from "@/lib/attachment-rules";
 import { uploadFormData, type UploadProgress } from "@/lib/upload-with-progress";
 import { TicketQuickReplies } from "@/components/quick-replies/ticket-quick-replies";
-import { QR_STAFF_ROLES, sendQuickReplyEvent } from "@/lib/quick-replies";
+import { QR_STAFF_ROLES, qrErrorMessage, sendQuickReplyEvent, submitMessageForReview } from "@/lib/quick-replies";
+import { Checkbox } from "@/components/ui/checkbox";
 import { 
   useGetTicket, 
   useUpdateTicket, 
@@ -170,6 +171,8 @@ export default function TicketDetail() {
   const [messageUploadProgress, setMessageUploadProgress] = useState<UploadProgress | null>(null);
   // Modelos de resposta rápida inseridos no rascunho atual (telemetria "enviada com modelo").
   const insertedTemplateIdsRef = useRef<Set<number>>(new Set());
+  // "Enviar para revisão": a resposta vai também para aprovação na base de conhecimento.
+  const [submitForReview, setSubmitForReview] = useState(false);
   const [deletingAttachmentId, setDeletingAttachmentId] = useState<number | null>(null);
   const [pendingRemoveAttachment, setPendingRemoveAttachment] = useState<Attachment | null>(null);
   const [auditLogs, setAuditLogs] = useState<TicketAuditLog[]>([]);
@@ -957,6 +960,7 @@ export default function TicketDetail() {
       const sendMessage = sendFormat === "PLAIN" ? (liveEditor?.getText() ?? "") : html;
 
       const sentFileCount = messageFiles.length;
+      let sentMessageId: number | null = null;
       const resp = messageFiles.length > 0
         ? await (async () => {
           const form = new FormData();
@@ -967,12 +971,13 @@ export default function TicketDetail() {
           const totalBytes = messageFiles.reduce((sum, f) => sum + f.file.size, 0);
           setMessageUploadProgress({ loaded: 0, total: totalBytes, percent: 0 });
           try {
-            await uploadFormData({
+            const created = await uploadFormData<{ id?: number }>({
               url: `/api/tickets/${ticketId}/messages`,
               form,
               totalBytes,
               onProgress: setMessageUploadProgress,
             });
+            sentMessageId = typeof created?.id === "number" ? created.id : null;
           } finally {
             setMessageUploadProgress(null);
           }
@@ -1002,6 +1007,10 @@ export default function TicketDetail() {
         debugTicketMessages("send_error_body", { status: resp.status, body: data ?? raw });
         throw new Error(errorMessage);
       }
+      if (sentMessageId === null && resp.status === 201) {
+        const created = await resp.clone().json().catch(() => null) as { id?: unknown } | null;
+        sentMessageId = typeof created?.id === "number" ? created.id : null;
+      }
 
       await queryClient.invalidateQueries({ queryKey: getListMessagesQueryKey(ticketId) });
       await queryClient.invalidateQueries({ queryKey: getGetTicketQueryKey(ticketId) });
@@ -1017,6 +1026,16 @@ export default function TicketDetail() {
       if (isEditorAlive(editor)) editor.commands.clearContent(true);
       setDraftHtml("");
       clearTicketDetailDraft();
+      if (submitForReview) {
+        setSubmitForReview(false);
+        if (sentMessageId === null) {
+          toast({ title: "Mensagem enviada", description: "Não foi possível enviar a resposta para revisão. Tente de novo pela base de conhecimento.", variant: "destructive" });
+        } else {
+          submitMessageForReview(sentMessageId)
+            .then(() => toast({ title: "Resposta enviada para revisão", description: "Ela entra na base de conhecimento depois da aprovação de um Administrador." }))
+            .catch((err) => toast({ title: "Mensagem enviada, mas não foi para revisão", description: qrErrorMessage(err, "Tente novamente."), variant: "destructive" }));
+        }
+      }
       if (insertedTemplateIdsRef.current.size > 0) {
         sendQuickReplyEvent({ ticketId, event: "SENT", templateIds: [...insertedTemplateIdsRef.current] });
         insertedTemplateIdsRef.current = new Set();
@@ -1888,7 +1907,18 @@ export default function TicketDetail() {
                       </div>
                     ) : null}
 
-                    <div className="flex justify-end">
+                    <div className="flex flex-wrap items-center justify-end gap-3">
+                      {user?.role && QR_STAFF_ROLES.includes(user.role) ? (
+                        <label className="mr-auto flex items-center gap-2 text-sm text-muted-foreground cursor-pointer" title="A resposta também vai para aprovação e, se aprovada, entra na base de conhecimento.">
+                          <Checkbox
+                            checked={submitForReview}
+                            onCheckedChange={(v) => setSubmitForReview(v === true)}
+                            disabled={!canSendNewMessage || sendingMessage}
+                            aria-label="Enviar para revisão"
+                          />
+                          Enviar para revisão <span className="hidden sm:inline">(base de conhecimento)</span>
+                        </label>
+                      ) : null}
                       <Button
                         onClick={() => void handleSendMessage()}
                         disabled={

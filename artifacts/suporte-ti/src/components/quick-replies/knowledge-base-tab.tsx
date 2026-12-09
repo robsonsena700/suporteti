@@ -1,4 +1,5 @@
 import { useMemo, useRef, useState } from "react";
+import { Link } from "wouter";
 import { format } from "date-fns";
 import { ptBR } from "date-fns/locale";
 import {
@@ -24,7 +25,7 @@ import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { uploadFormData, type UploadProgress } from "@/lib/upload-with-progress";
 import {
-  KB_ACCEPT, KB_MAX_FILE_SIZE, KB_STATUS_LABEL, formatBytes, qrErrorMessage, useKnowledgeAction, useKnowledgeDocument, useKnowledgeDocuments,
+  KB_ACCEPT, KB_MAX_FILE_SIZE, KB_SOURCE_LABEL, KB_STATUS_LABEL, formatBytes, qrErrorMessage, useKnowledgeAction, useKnowledgeDocument, useKnowledgeDocuments,
   type KnowledgeDocument, type KnowledgeSection, type KnowledgeStatus, type TemplateDraft,
 } from "@/lib/quick-replies";
 
@@ -112,7 +113,7 @@ function AnalysisSummary({ doc }: { doc: KnowledgeDocument }) {
         {[
           { label: "Trechos", value: doc.sectionCount },
           { label: "Palavras", value: a.words?.toLocaleString("pt-BR") ?? "—" },
-          { label: doc.sourceType === "PDF" ? "Páginas" : "Formato", value: doc.sourceType === "PDF" ? doc.pageCount ?? "—" : "Markdown" },
+          { label: doc.sourceType === "PDF" ? "Páginas" : "Origem", value: doc.sourceType === "PDF" ? doc.pageCount ?? "—" : KB_SOURCE_LABEL[doc.sourceType] },
           { label: "Tamanho", value: formatBytes(doc.sizeBytes) },
         ].map((k) => (
           <div key={k.label} className="rounded-md border p-2">
@@ -272,6 +273,13 @@ function DocumentSheet({ id, onClose, onCreateTemplate }: { id: number | null; o
               <Button size="sm" variant="outline" onClick={() => void download()}><Download className="mr-1 h-3.5 w-3.5" />Arquivo original</Button>
               {doc.canDelete ? <Button size="sm" variant="ghost" className="text-destructive" onClick={() => setConfirm("delete")}><Trash2 className="mr-1 h-3.5 w-3.5" />Excluir</Button> : null}
             </div>
+            {doc.sourceType === "INTERACAO" && doc.sourceTicketId ? (
+              <p className="rounded-md border border-primary/20 bg-primary/5 p-3 text-xs">
+                Resposta de atendimento enviada para revisão a partir do{" "}
+                <Link href={`/chamados/${doc.sourceTicketId}`} className="font-medium underline">chamado #{doc.sourceTicketId}</Link>.
+                Ajuste o texto para que sirva a outros casos (sem nomes ou detalhes do solicitante) antes de aprovar.
+              </p>
+            ) : null}
             {doc.reviewNote ? <p className="rounded-md bg-muted/50 p-3 text-xs"><span className="font-medium">Observação da revisão:</span> {doc.reviewNote}</p> : null}
 
             <AnalysisSummary doc={doc} />
@@ -367,7 +375,7 @@ export function KnowledgeBaseTab({ onCreateTemplate }: { onCreateTemplate: (d: T
             <TableHeader>
               <TableRow>
                 <TableHead>Documento</TableHead>
-                <TableHead>Formato</TableHead>
+                <TableHead>Origem</TableHead>
                 <TableHead className="text-right">Trechos</TableHead>
                 <TableHead>Alertas</TableHead>
                 <TableHead>Status</TableHead>
@@ -380,7 +388,11 @@ export function KnowledgeBaseTab({ onCreateTemplate }: { onCreateTemplate: (d: T
                     <p className="font-medium">{d.title}</p>
                     <p className="text-[11px] text-muted-foreground">{d.uploadedByName ?? "—"} · {format(new Date(d.createdAt), "dd/MM/yyyy HH:mm")}</p>
                   </TableCell>
-                  <TableCell><Badge variant="outline" className="bg-muted font-mono text-[10px]">{d.sourceType}</Badge></TableCell>
+                  <TableCell>
+                    <Badge variant="outline" className={cn("text-[10px]", d.sourceType === "INTERACAO" ? "border-primary/30 bg-primary/5 text-primary" : "bg-muted font-mono")}>
+                      {d.sourceType === "INTERACAO" ? `Interação${d.sourceTicketId ? ` #${d.sourceTicketId}` : ""}` : d.sourceType}
+                    </Badge>
+                  </TableCell>
                   <TableCell className="text-right tabular-nums">{d.sectionCount}</TableCell>
                   <TableCell className="text-xs">
                     {d.analysis.personalDataTotal > 0 ? <span className="text-amber-700 mr-2">{d.analysis.personalDataTotal} dado(s) pessoal(is)</span> : null}
