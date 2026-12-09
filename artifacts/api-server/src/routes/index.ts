@@ -15,6 +15,8 @@ import ibgeRouter from "./ibge";
 import establishmentsRouter from "./establishments";
 import ticketAuditRouter from "./ticket-audit";
 import privacyRouter from "./privacy";
+import quickRepliesRouter from "./quick-replies";
+import knowledgeRouter from "./knowledge";
 
 const router: IRouter = Router();
 
@@ -34,5 +36,7 @@ router.use(ibgeRouter);
 router.use(establishmentsRouter);
 router.use(ticketAuditRouter);
 router.use(privacyRouter);
+router.use(quickRepliesRouter);
+router.use(knowledgeRouter);
 
 export default router;

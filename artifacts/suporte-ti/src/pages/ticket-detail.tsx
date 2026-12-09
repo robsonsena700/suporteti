@@ -10,6 +10,8 @@ import {
   checkAttachmentFile,
 } from "@/lib/attachment-rules";
 import { uploadFormData, type UploadProgress } from "@/lib/upload-with-progress";
+import { TicketQuickReplies } from "@/components/quick-replies/ticket-quick-replies";
+import { QR_STAFF_ROLES, sendQuickReplyEvent } from "@/lib/quick-replies";
 import { 
   useGetTicket, 
   useUpdateTicket, 
@@ -166,6 +168,8 @@ export default function TicketDetail() {
   const [uploadingAttachments, setUploadingAttachments] = useState(false);
   const [attachmentsProgress, setAttachmentsProgress] = useState<UploadProgress | null>(null);
   const [messageUploadProgress, setMessageUploadProgress] = useState<UploadProgress | null>(null);
+  // Modelos de resposta rápida inseridos no rascunho atual (telemetria "enviada com modelo").
+  const insertedTemplateIdsRef = useRef<Set<number>>(new Set());
   const [deletingAttachmentId, setDeletingAttachmentId] = useState<number | null>(null);
   const [pendingRemoveAttachment, setPendingRemoveAttachment] = useState<Attachment | null>(null);
   const [auditLogs, setAuditLogs] = useState<TicketAuditLog[]>([]);
@@ -1013,6 +1017,10 @@ export default function TicketDetail() {
       if (isEditorAlive(editor)) editor.commands.clearContent(true);
       setDraftHtml("");
       clearTicketDetailDraft();
+      if (insertedTemplateIdsRef.current.size > 0) {
+        sendQuickReplyEvent({ ticketId, event: "SENT", templateIds: [...insertedTemplateIdsRef.current] });
+        insertedTemplateIdsRef.current = new Set();
+      }
       if (sentFileCount > 0) {
         toast({
           title: "Mensagem enviada",
@@ -1658,6 +1666,20 @@ export default function TicketDetail() {
                     <p className="text-xs text-muted-foreground">
                       Este chamado está finalizado e não aceita novas interações.
                     </p>
+                  ) : null}
+                  {canSendNewMessage && user?.role && QR_STAFF_ROLES.includes(user.role) ? (
+                    <TicketQuickReplies
+                      ticketId={ticket.id}
+                      editor={isEditorAlive(editor) ? editor : null}
+                      variables={{
+                        solicitante: (ticket.createdBy?.name ?? "").split(" ")[0] ?? "",
+                        chamado_id: String(ticket.id),
+                        unidade: ticket.establishment ?? "",
+                        responsavel: (user?.name ?? "").split(" ")[0] ?? "",
+                        municipio: [ticket.municipality, ticket.uf].filter(Boolean).join("/"),
+                      }}
+                      onTemplateInserted={(id) => insertedTemplateIdsRef.current.add(id)}
+                    />
                   ) : null}
                   <div className="space-y-2">
                     <div className="flex flex-wrap items-center gap-1">

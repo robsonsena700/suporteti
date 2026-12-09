@@ -10,6 +10,7 @@ import {
   User as UserIcon,
   MessageSquare,
   ShieldCheck,
+  Sparkles,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
 import { Button } from "@/components/ui/button";
@@ -18,6 +19,7 @@ import { getRoleLabel } from "@/lib/role-labels";
 
 const CHAT_ROLES = ["ADMIN", "COORDINATOR", "ANALYST"];
 const REPORTS_ROLES = ["ADMIN", "COORDINATOR", "ANALYST", "GESTOR"];
+const QUICK_REPLIES_ROLES = ["ADMIN", "ANALYST"];
 
 export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
   const [location] = useLocation();
@@ -33,6 +35,9 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     ...(user?.role && REPORTS_ROLES.includes(user.role)
       ? [{ name: "Relatorios", href: "/relatorios", icon: BarChart3, badge: 0 }]
       : []),
+    ...(user?.role && QUICK_REPLIES_ROLES.includes(user.role)
+      ? [{ name: "RespostasRapidas", href: "/respostas-rapidas", icon: Sparkles, badge: 0 }]
+      : []),
     { name: "Configuracoes", href: "/configuracoes", icon: Settings, badge: 0 },
     { name: "Privacidade", href: "/privacidade", icon: ShieldCheck, badge: 0 },
   ];
@@ -42,6 +47,7 @@ export function Sidebar({ onNavigate }: { onNavigate?: () => void }) {
     Chamados: "Chamados",
     Chat: "Chat",
     Relatorios: "Relatórios",
+    RespostasRapidas: "Respostas Rápidas",
     Configuracoes: "Configurações",
     Privacidade: "Privacidade",
   };

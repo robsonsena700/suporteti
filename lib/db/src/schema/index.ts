@@ -15,5 +15,6 @@ export * from "./municipalities";
 export * from "./password-reset-tokens";
 export * from "./security-audit-logs";
 export * from "./user-password-history";
+export * from "./quick-replies";
 export * from "./relations";
 export { ticketAttachmentsTable } from "./tickets";
