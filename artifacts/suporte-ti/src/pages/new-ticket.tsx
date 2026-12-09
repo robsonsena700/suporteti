@@ -27,7 +27,13 @@ import {
 import { Card, CardContent } from "@/components/ui/card";
 import { ArrowLeft, Paperclip, X, FileText, Upload } from "lucide-react";
 import { cn } from "@/lib/utils";
-import { fetchWithTimeout } from "@/lib/fetch-with-timeout";
+import {
+  ATTACHMENT_ACCEPT,
+  ATTACHMENT_MAX_FILE_SIZE,
+  ATTACHMENT_TYPES_LABEL,
+  checkAttachmentFile,
+} from "@/lib/attachment-rules";
+import { UploadError, uploadFormData, type UploadProgress } from "@/lib/upload-with-progress";
 
 // ── Hardware subtype options ──────────────────────────────────────────────────
 
@@ -75,7 +81,7 @@ type TicketForm = z.infer<typeof ticketSchema>;
 
 // ── Helpers ────────────────────────────────────────────────────────────────────
 
-const MAX_FILE_SIZE = 8 * 1024 * 1024; // 8 MB (fotos de câmera de celular costumam passar de 3 MB)
+const MAX_FILE_SIZE = ATTACHMENT_MAX_FILE_SIZE; // 8 MB (fotos de câmera de celular costumam passar de 3 MB)
 const MAX_FILES = 3;
 const TICKET_DRAFT_STATE_KEY = "suporte-ti:tickets:new:draft:v1";
 const TICKET_DRAFT_STATE_BACKUP_KEY = "suporte-ti:tickets:new:draft:v1:bak";
@@ -83,21 +89,6 @@ const TICKET_DRAFT_DB_NAME = "suporte-ti";
 const TICKET_DRAFT_DB_VERSION = 1;
 const TICKET_DRAFT_FILES_STORE = "ticketDraftFiles";
 
-const ALLOWED_MIME = [
-  "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
-  "image/heic", "image/heif",
-  "application/pdf",
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "text/plain",
-];
-
-const ALLOWED_EXTENSIONS = [
-  ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif",
-  ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".txt",
-];
 const ATTACHMENT_LOG_ENDPOINT = "/api/attachment-diagnostics/logs";
 
 function formatBytes(bytes: number) {
@@ -209,14 +200,6 @@ function sendAttachmentLog(level: "info" | "warn" | "error", event: string, cont
   }
 }
 
-function isAllowedFile(file: File): boolean {
-  if (file.type.startsWith("image/")) return true;
-  if (ALLOWED_MIME.includes(file.type)) return true;
-  if (!file.type || file.type === "application/octet-stream") {
-    return ALLOWED_EXTENSIONS.includes(getFileExtension(file.name));
-  }
-  return ALLOWED_EXTENSIONS.includes(getFileExtension(file.name));
-}
 
 type TicketDraftFileMeta = {
   key: string;
@@ -246,13 +229,6 @@ function toDraftId(actorUserId: number): string {
 
 function makeFileKey(f: File): string {
   return `${f.name}::${f.size}::${f.lastModified}::${f.type}`;
-}
-
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (let i = 0; i < bytes.length; i++) binary += String.fromCharCode(bytes[i]);
-  return btoa(binary);
 }
 
 function base64ToArrayBuffer(base64: string): ArrayBuffer {
@@ -399,6 +375,7 @@ export default function NewTicket() {
   const [filePreviews, setFilePreviews] = useState<string[]>([]);
   const [fileErrors, setFileErrors] = useState<string[]>([]);
   const [uploading, setUploading] = useState(false);
+  const [uploadProgress, setUploadProgress] = useState<UploadProgress | null>(null);
   const [dragOver, setDragOver] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
   const cameraInputRef = useRef<HTMLInputElement>(null);
@@ -596,6 +573,7 @@ export default function NewTicket() {
         hardwareSubtype: safeType === TicketType.HARDWARE ? values.hardwareSubtype : undefined,
       };
 
+      let filesSkippedInDraft = false;
       let metas: TicketDraftFileMeta[] = filesToSave.map((f) => ({
         key: `${draftId}::${makeFileKey(f)}`,
         name: f.name,
@@ -629,20 +607,13 @@ export default function NewTicket() {
         );
         await idbDeleteDraftFilesNotIn(db, draftId, keepKeys);
       } catch {
-        metas = await Promise.all(
-          filesToSave.map(async (f) => {
-            const buffer = await f.arrayBuffer();
-            const dataUrl = `data:${f.type};base64,${arrayBufferToBase64(buffer)}`;
-            return {
-              key: `${draftId}::${makeFileKey(f)}`,
-              name: f.name,
-              type: f.type,
-              size: f.size,
-              lastModified: f.lastModified,
-              dataUrl,
-            };
-          })
-        );
+        // IndexedDB indisponível (aba anônima, Safari/iOS restrito, cota cheia): o rascunho
+        // guarda só o texto. ANTES o conteúdo dos arquivos ia para o localStorage em base64,
+        // convertido byte a byte na thread da tela a cada tecla digitada - era a principal
+        // causa de a tela "congelar" por vários segundos durante o anexo (medido: até 3 s
+        // por salvamento num celular intermediário, e o localStorage estourava a cota).
+        filesSkippedInDraft = filesToSave.length > 0;
+        metas = [];
       }
 
       const next: TicketDraftState = {
@@ -656,7 +627,7 @@ export default function NewTicket() {
       lastSavedAtRef.current = next.savedAt;
       if (seq === saveSeqRef.current) {
         setAutoSaveStatus("saved");
-        setAutoSaveDetail("Salvo automaticamente");
+        setAutoSaveDetail(filesSkippedInDraft ? "Texto salvo (os anexos não ficam no rascunho neste navegador)" : "Salvo automaticamente");
       }
     } catch {
       if (seq === saveSeqRef.current) {
@@ -830,17 +801,10 @@ export default function NewTicket() {
         });
         break;
       }
-      if (!isAllowedFile(f)) {
-        errors.push(`"${describeFile(f)}": tipo de arquivo não permitido.`);
-        reportAttachmentEvent("warn", "attachment.files.rejected_type", {
-          origin,
-          file: getAttachmentFileContext(f),
-        });
-        continue;
-      }
-      if (f.size > MAX_FILE_SIZE) {
-        errors.push(`"${describeFile(f)}": arquivo muito grande (máx. 8 MB).`);
-        reportAttachmentEvent("warn", "attachment.files.rejected_size", {
+      const check = checkAttachmentFile(f);
+      if (!check.ok) {
+        errors.push(check.message);
+        reportAttachmentEvent("warn", check.reason === "size" ? "attachment.files.rejected_size" : "attachment.files.rejected_type", {
           origin,
           file: getAttachmentFileContext(f),
           maxFileSize: MAX_FILE_SIZE,
@@ -1292,6 +1256,7 @@ export default function NewTicket() {
             effectiveFilesCount: effectiveFiles.length,
           });
           // Upload attachments if any
+          let uploadedCount = 0;
           if (effectiveFiles.length > 0) {
             setUploading(true);
             try {
@@ -1301,54 +1266,45 @@ export default function NewTicket() {
                 ticketId: ticket.id,
                 files: effectiveFiles.map(getAttachmentFileContext),
               });
-              const uploadResponse = await fetchWithTimeout(`/api/tickets/${ticket.id}/attachments`, {
-                method: "POST",
-                headers: {
-                  Authorization: `Bearer ${localStorage.getItem("ti_support_token")}`,
-                },
-                body: formData,
+              // Envio com progresso e tempo-limite proporcional ao tamanho (antes: fetch
+              // sem progresso e limite fixo de 60 s, que abortava envios grandes em rede lenta).
+              const totalBytes = effectiveFiles.reduce((sum, f) => sum + f.size, 0);
+              setUploadProgress({ loaded: 0, total: totalBytes, percent: 0 });
+              await uploadFormData({
+                url: `/api/tickets/${ticket.id}/attachments`,
+                form: formData,
+                totalBytes,
+                onProgress: setUploadProgress,
               });
-              let serverErrorMessage: string | null = null;
-              if (!uploadResponse.ok) {
-                try {
-                  const body = await uploadResponse.clone().json();
-                  if (body && typeof body.error === "string") serverErrorMessage = body.error;
-                } catch {
-                  // resposta não veio em JSON; segue sem detalhe extra
-                }
-              }
-              reportAttachmentEvent(uploadResponse.ok ? "info" : "error", "attachment.upload.response_received", {
+              uploadedCount = effectiveFiles.length;
+              reportAttachmentEvent("info", "attachment.upload.response_received", {
                 ticketId: ticket.id,
-                status: uploadResponse.status,
-                ok: uploadResponse.ok,
-                serverErrorMessage,
+                ok: true,
               });
-              if (!uploadResponse.ok) {
-                throw new Error(serverErrorMessage || `attachments_upload_failed_${uploadResponse.status}`);
-              }
             } catch (err) {
               const message = err instanceof Error ? err.message : String(err);
               reportAttachmentEvent("error", "attachment.upload.exception", {
                 ticketId: ticket.id,
                 message,
-                stack: err instanceof Error ? err.stack ?? null : null,
+                kind: err instanceof UploadError ? err.kind : null,
+                status: err instanceof UploadError ? err.status : null,
               });
-              const isKnownServerMessage = err instanceof Error && !message.startsWith("attachments_upload_failed_");
               toast({
-                title: "Chamado criado, mas erro nos anexos",
-                description: isKnownServerMessage
-                  ? `${message} O chamado foi aberto; você pode adicionar os anexos depois.`
-                  : "O chamado foi aberto. Você pode adicionar os anexos depois.",
+                title: "Chamado criado, mas os anexos não foram enviados",
+                description: `${message} O chamado #${ticket.id} foi aberto; adicione os anexos na tela do chamado.`,
                 variant: "destructive",
               });
             } finally {
               setUploading(false);
+              setUploadProgress(null);
             }
           }
 
           toast({
             title: "Chamado criado com sucesso",
-            description: `Protocolo #${ticket.id} gerado.`,
+            description: uploadedCount > 0
+              ? `Protocolo #${ticket.id} gerado. ${uploadedCount} anexo(s) enviado(s) e verificado(s) com sucesso.`
+              : `Protocolo #${ticket.id} gerado.`,
           });
           clearDraftState();
           try {
@@ -1611,8 +1567,11 @@ export default function NewTicket() {
                   </p>
                   <p className="text-xs text-muted-foreground">
                     {selectedType === TicketType.SOFTWARE
-                      ? `Imagens ou documentos. Opcional para chamados do tipo Sistema. Máximo ${MAX_FILES} arquivos de até ${MAX_FILE_SIZE / (1024 * 1024)} MB cada.`
-                      : `Imagens ou documentos. Obrigatório ao menos 1 arquivo. Máximo ${MAX_FILES} arquivos de até ${MAX_FILE_SIZE / (1024 * 1024)} MB cada.`}
+                      ? `Opcional para chamados do tipo Sistema. Máximo ${MAX_FILES} arquivos de até ${MAX_FILE_SIZE / (1024 * 1024)} MB cada.`
+                      : `Obrigatório ao menos 1 arquivo. Máximo ${MAX_FILES} arquivos de até ${MAX_FILE_SIZE / (1024 * 1024)} MB cada.`}
+                  </p>
+                  <p className="text-xs text-muted-foreground mt-1">
+                    Aceitos: {ATTACHMENT_TYPES_LABEL}. Os arquivos são verificados contra código malicioso no envio.
                   </p>
                   <p className="text-xs text-muted-foreground mt-1">
                     {files.length}/{MAX_FILES} arquivo(s) anexado(s)
@@ -1638,7 +1597,7 @@ export default function NewTicket() {
                       <span className="hidden sm:inline">Arraste arquivos aqui ou use o botão para selecionar</span>
                     </p>
                     <p className="text-xs text-muted-foreground mt-1">
-                      JPG, PNG, GIF, WEBP, HEIC, PDF, DOC, XLS, TXT — máx. 8 MB por arquivo
+                      Imagens, PDF, Office, TXT/PRN, HTML, DBF, Firebird e mensais (.JAN–.DEZ) — máx. 8 MB por arquivo
                     </p>
                     <div className="mt-4 flex justify-center">
                       <div className="w-full max-w-sm text-left">
@@ -1663,39 +1622,7 @@ export default function NewTicket() {
                           ref={fileInputRef}
                           type="file"
                           multiple={false}
-                          accept={[
-                            // Imagens — sem isso, o seletor nativo do celular (que não
-                            // suporta arrastar-e-soltar como o desktop) não oferece
-                            // fotos/galeria como opção, só os tipos de documento abaixo.
-                            "image/jpeg",
-                            "image/png",
-                            "image/gif",
-                            "image/webp",
-                            "image/bmp",
-                            "image/heic",
-                            "image/heif",
-                            ".jpg",
-                            ".jpeg",
-                            ".png",
-                            ".gif",
-                            ".webp",
-                            ".bmp",
-                            ".heic",
-                            ".heif",
-                            // Documentos
-                            "application/pdf",
-                            "application/msword",
-                            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-                            "application/vnd.ms-excel",
-                            "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                            "text/plain",
-                            ".pdf",
-                            ".doc",
-                            ".docx",
-                            ".xls",
-                            ".xlsx",
-                            ".txt",
-                          ].join(",")}
+                          accept={ATTACHMENT_ACCEPT}
                           className={cn(
                             "rounded-md border border-input bg-background px-3 py-2 text-sm file:mr-3 file:rounded-md file:border-0 file:bg-primary file:px-3 file:py-2 file:text-sm file:font-medium file:text-primary-foreground",
                             "mt-2 block w-full sm:sr-only"
@@ -1784,6 +1711,18 @@ export default function NewTicket() {
                 )}
               </div>
 
+              {uploading && uploadProgress ? (
+                <div className="space-y-1" role="status" aria-live="polite">
+                  <div className="flex justify-between text-xs text-muted-foreground">
+                    <span>{uploadProgress.percent >= 100 ? "Verificando anexos no servidor..." : "Enviando anexos..."}</span>
+                    <span className="tabular-nums">{uploadProgress.percent}%</span>
+                  </div>
+                  <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                    <div className="h-full bg-primary transition-[width] duration-300" style={{ width: `${uploadProgress.percent}%` }} />
+                  </div>
+                </div>
+              ) : null}
+
               {/* Actions */}
               <div className="flex justify-end gap-4 pt-2">
                 <Button variant="outline" asChild>
@@ -1791,7 +1730,9 @@ export default function NewTicket() {
                 </Button>
                 <Button type="submit" disabled={isSubmitting}>
                   {isSubmitting
-                    ? uploading ? "Enviando anexos..." : "Salvando..."
+                    ? uploading
+                      ? `Enviando anexos... ${uploadProgress ? `${uploadProgress.percent}%` : ""}`
+                      : "Salvando..."
                     : "Abrir Chamado"}
                 </Button>
               </div>
