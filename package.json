@@ -16,6 +16,7 @@
     "test:tickets:unit": "pnpm --filter @workspace/scripts exec tsx ./src/test-tickets-unit.ts",
     "test:attachments:security:unit": "pnpm --filter @workspace/scripts exec tsx ./src/test-attachment-security-unit.ts",
     "test:privacy:unit": "pnpm --filter @workspace/scripts exec tsx ./src/test-privacy-unit.ts",
+    "test:quick-replies:unit": "pnpm --filter @workspace/scripts exec tsx ./src/test-quick-replies-unit.ts",
     "test:tickets:kanban:unit": "pnpm --filter @workspace/scripts exec tsx ./src/test-tickets-kanban-unit.ts",
     "test:tickets:resolved:unit": "pnpm --filter @workspace/scripts exec tsx ./src/test-tickets-resolved-unit.ts",
     "test:tickets:rating-visibility:unit": "pnpm --filter @workspace/scripts exec tsx ./src/test-ticket-rating-visibility-unit.ts",
