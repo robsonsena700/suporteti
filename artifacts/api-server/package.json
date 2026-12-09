@@ -27,7 +27,8 @@
     "pino": "^10.4.0",
     "pino-http": "^11.0.0",
     "qrcode": "^1.5.4",
-    "sanitize-html": "^2.18.2"
+    "sanitize-html": "^2.18.2",
+    "unpdf": "^1.9.1"
   },
   "devDependencies": {
     "@types/bcryptjs": "^3.0.0",
