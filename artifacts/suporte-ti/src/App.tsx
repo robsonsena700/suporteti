@@ -25,6 +25,9 @@ const Settings = lazy(() => import("@/pages/settings"));
 const Profile = lazy(() => import("@/pages/profile"));
 const Chat = lazy(() => import("@/pages/chat"));
 const PriorityPreview = lazy(() => import("@/pages/priority-preview"));
+const QuickRepliesTicketPreview = lazy(() => import("@/pages/preview/respostas-rapidas/chamado"));
+const QuickReplyTemplatesPreview = lazy(() => import("@/pages/preview/respostas-rapidas/modelos"));
+const QuickRepliesMonitoringPreview = lazy(() => import("@/pages/preview/respostas-rapidas/painel"));
 const NotFound = lazy(() => import("@/pages/not-found"));
 const PrivacyPolicyPage = lazy(() => import("@/pages/privacy-document").then((m) => ({ default: m.PrivacyPolicyPage })));
 const TermsOfUsePage = lazy(() => import("@/pages/privacy-document").then((m) => ({ default: m.TermsOfUsePage })));
@@ -160,6 +163,9 @@ function Router() {
           <ProtectedRoute path="/configuracoes" component={Settings} />
           <ProtectedRoute path="/perfil" component={Profile} />
           <Route path="/preview/prioridades" component={PriorityPreview} />
+          <ProtectedRoute path="/preview/respostas-rapidas/chamado" component={QuickRepliesTicketPreview} roles={["ADMIN", "COORDINATOR", "ANALYST"]} />
+          <ProtectedRoute path="/preview/respostas-rapidas/modelos" component={QuickReplyTemplatesPreview} roles={["ADMIN", "ANALYST"]} />
+          <ProtectedRoute path="/preview/respostas-rapidas/painel" component={QuickRepliesMonitoringPreview} roles={["ADMIN", "ANALYST"]} />
   
           <Route component={NotFound} />
         </Switch>
