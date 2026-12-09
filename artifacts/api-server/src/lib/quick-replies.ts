@@ -12,7 +12,7 @@ export const QR_EVENTS_FROM_CLIENT = ["INSERTED", "SENT", "FEEDBACK_UP", "FEEDBA
 export const QR_STAFF_ROLES = ["ADMIN", "COORDINATOR", "ANALYST"];
 /** Quem cria/edita modelos, importa documentos e vê o painel. */
 export const QR_EDITOR_ROLES = ["ADMIN", "ANALYST"];
-/** Quem aprova documentos da base de conhecimento (nunca o próprio envio). */
+/** Quem aprova documentos da base de conhecimento (Administrador, inclusive o próprio envio). */
 export const KB_APPROVER_ROLES = ["ADMIN"];
 
 export const QR_VARIABLES = ["solicitante", "chamado_id", "unidade", "responsavel", "municipio"] as const;

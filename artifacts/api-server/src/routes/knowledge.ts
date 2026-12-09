@@ -83,7 +83,8 @@ function mapDoc(r: DocRow, viewerId: number, viewerRole: string) {
     createdAt: r.created_at,
     sectionCount: Number(r.sections),
     sourceTicketId: r.source_ticket_id == null ? null : Number(r.source_ticket_id),
-    canApprove: r.status === "PENDENTE" && KB_APPROVER_ROLES.includes(viewerRole) && r.uploaded_by_id !== viewerId,
+    // Administrador aprova (inclusive o que ele mesmo enviou); Analista envia e edita, mas não aprova.
+    canApprove: r.status === "PENDENTE" && KB_APPROVER_ROLES.includes(viewerRole),
     canEdit: r.status === "PENDENTE",
     canDelete: viewerRole === "ADMIN" || (r.uploaded_by_id === viewerId && r.status !== "APROVADO"),
   };
@@ -283,10 +284,7 @@ router.post("/knowledge/documents/:id/approve", requireAuth, requireActive, requ
   const doc = await requirePendingDoc(id, res);
   if (!doc) return;
   const u = req.user!;
-  if (doc.uploaded_by_id === u.userId) {
-    res.status(403).json({ error: "Quem importou não pode aprovar o próprio documento. Peça a outro Administrador." });
-    return;
-  }
+  const selfApproved = doc.uploaded_by_id === u.userId;
   const maskPersonalData = (req.body as { maskPersonalData?: unknown } | undefined)?.maskPersonalData !== false;
   const note = String((req.body as { note?: unknown } | undefined)?.note ?? "").trim().slice(0, 1000) || null;
   let masked = 0;
@@ -309,7 +307,7 @@ router.post("/knowledge/documents/:id/approve", requireAuth, requireActive, requ
       where id = ${id} and status = 'PENDENTE'
     `);
   });
-  await audit(req, "KNOWLEDGE_DOCUMENT_APPROVED", `Documento #${id}: ${doc.title}; dados pessoais mascarados: ${masked}`);
+  await audit(req, "KNOWLEDGE_DOCUMENT_APPROVED", `Documento #${id}: ${doc.title}; dados pessoais mascarados: ${masked}${selfApproved ? "; aprovado pelo próprio autor (Administrador)" : ""}`);
   const updated = await loadDoc(id);
   res.json({ ...mapDoc(updated!, u.userId, u.role), maskedPersonalData: masked });
 });

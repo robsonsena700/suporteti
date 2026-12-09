@@ -21,7 +21,6 @@ import {
   AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { useToast } from "@/hooks/use-toast";
-import { useAuth } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 import { uploadFormData, type UploadProgress } from "@/lib/upload-with-progress";
 import {
@@ -221,7 +220,6 @@ function SectionItem({ docId, section, editable, approved, onCreateTemplate }: {
 
 function DocumentSheet({ id, onClose, onCreateTemplate }: { id: number | null; onClose: () => void; onCreateTemplate: (d: TemplateDraft) => void }) {
   const { toast } = useToast();
-  const { user } = useAuth();
   const { data: doc, isLoading } = useKnowledgeDocument(id);
   const action = useKnowledgeAction();
   const [mask, setMask] = useState(true);
@@ -253,7 +251,6 @@ function DocumentSheet({ id, onClose, onCreateTemplate }: { id: number | null; o
     }
   };
 
-  const selfUploadedAdmin = doc?.status === "PENDENTE" && user?.role === "ADMIN" && doc.uploadedById === user.id;
 
   return (
     <Sheet open={id !== null} onOpenChange={(o) => { if (!o) onClose(); }}>
@@ -303,9 +300,7 @@ function DocumentSheet({ id, onClose, onCreateTemplate }: { id: number | null; o
                   </>
                 ) : (
                   <p className="text-xs text-muted-foreground">
-                    {selfUploadedAdmin
-                      ? "Você importou este documento: outro Administrador precisa revisar e aprovar."
-                      : "Aguardando aprovação de um Administrador. Enquanto isso, você pode corrigir ou remover trechos abaixo."}
+                    Aguardando aprovação de um Administrador. Enquanto isso, você pode corrigir ou remover trechos abaixo.
                   </p>
                 )}
               </div>
