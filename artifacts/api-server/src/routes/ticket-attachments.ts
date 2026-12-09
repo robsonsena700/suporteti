@@ -5,43 +5,29 @@ import { eq } from "drizzle-orm";
 import { requireAuth, requireActive } from "../middlewares/auth";
 import { enforceTicketAccess } from "../lib/access";
 import { logger } from "../lib/logger";
-import { isAllowedAttachment, sniffMimeType } from "../lib/file-sniff";
+import {
+  ATTACHMENT_MAX_FILE_SIZE,
+  canDisplayInline,
+  downloadContentType,
+  isAllowedAttachmentName,
+  validateAttachment,
+} from "../lib/attachment-security";
 
 const router: IRouter = Router();
 
-const MAX_SIZE = 8 * 1024 * 1024; // 8 MB (fotos de câmera de celular costumam passar de 3 MB)
+const MAX_SIZE = ATTACHMENT_MAX_FILE_SIZE; // 8 MB por arquivo
 const MAX_FILES = 3;
-const ALLOWED_MIME = [
-  "image/jpeg", "image/png", "image/gif", "image/webp", "image/bmp",
-  "image/heic", "image/heif",
-  "application/pdf",
-  "application/msword",
-  "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  "application/vnd.ms-excel",
-  "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-  "text/plain",
-];
-const ALLOWED_EXTENSIONS = [
-  ".jpg", ".jpeg", ".png", ".gif", ".webp", ".bmp", ".heic", ".heif",
-  ".pdf", ".doc", ".docx", ".xls", ".xlsx", ".txt",
-];
 
 function getFileExtension(filename: string): string {
   const lastDot = filename.lastIndexOf(".");
   return lastDot >= 0 ? filename.slice(lastDot).toLowerCase() : "";
 }
 
-// Checagem barata de primeira linha (so extensao + Content-Type declarado pelo
-// cliente, ambos falsificaveis) - serve pra rejeitar rapido um upload obviamente
-// errado com uma mensagem clara do multer. A validacao que realmente importa
-// (conferir a assinatura binaria do arquivo) acontece no handler da rota, depois
-// que o arquivo ja foi recebido por inteiro - ver uso de isAllowedAttachment lá.
+// Checagem rápida pelo nome (o navegador costuma mandar Content-Type vazio ou
+// genérico para .DBF, .FDB, .JAN etc.). A validação que importa - conteúdo real e
+// código embutido - roda no handler, em validateAttachment (lib/attachment-security.ts).
 function isAllowedUpload(file: Express.Multer.File): boolean {
-  if (ALLOWED_MIME.includes(file.mimetype)) return true;
-  if (!file.mimetype || file.mimetype === "application/octet-stream") {
-    return ALLOWED_EXTENSIONS.includes(getFileExtension(file.originalname));
-  }
-  return ALLOWED_EXTENSIONS.includes(getFileExtension(file.originalname));
+  return isAllowedAttachmentName(file.originalname);
 }
 
 const upload = multer({
@@ -173,35 +159,30 @@ router.post(
     // de gravar no banco, e usamos o mimeType verificado (canonicalMimeType) em
     // vez do declarado pelo cliente - inclusive no download, que usa esse mesmo
     // campo pra decidir o Content-Type servido de volta.
-    const verified: { file: Express.Multer.File; canonicalMimeType: string }[] = [];
+    const verified: { file: Express.Multer.File; canonicalMimeType: string; safeName: string }[] = [];
     for (const f of files) {
-      const sniffed = sniffMimeType(f.buffer);
-      const check = isAllowedAttachment({
-        filename: f.originalname,
-        declaredMimeType: f.mimetype,
-        sniffedMimeType: sniffed,
-      });
+      const check = validateAttachment({ filename: f.originalname, buffer: f.buffer, maxSize: MAX_SIZE });
       if (!check.ok) {
         logger.warn({
           source: "backend",
-          event: "attachment.upload.content_mismatch",
+          event: "attachment.upload.rejected",
           actorUserId: user.userId,
           ticketId,
           filename: f.originalname,
           declaredMimeType: f.mimetype,
-          sniffedMimeType: sniffed,
+          size: f.size,
           reason: check.error,
-        }, "Ticket attachment rejected: declared type does not match file content");
+        }, "Ticket attachment rejected by security validation");
         res.status(400).json({ error: `${check.error}: ${f.originalname}` });
         return;
       }
-      verified.push({ file: f, canonicalMimeType: check.canonicalMimeType });
+      verified.push({ file: f, canonicalMimeType: check.canonicalMimeType, safeName: check.safeName });
     }
 
     const inserted = await db.insert(ticketAttachmentsTable).values(
-      verified.map(({ file: f, canonicalMimeType }) => ({
+      verified.map(({ file: f, canonicalMimeType, safeName }) => ({
         ticketId,
-        filename: f.originalname,
+        filename: safeName,
         mimeType: canonicalMimeType,
         size: f.size,
         data: f.buffer.toString("base64"),
@@ -305,11 +286,13 @@ router.get("/tickets/:id/attachments/:aid", requireAuth, requireActive, async (r
 
   const buf = Buffer.from(att.data, "base64");
   const wantsDownload = req.query.download === "1" || req.query.download === "true";
-  const canInline = att.mimeType.startsWith("image/")
-    || att.mimeType === "application/pdf"
-    || att.mimeType === "text/plain";
+  // Só imagem e PDF abrem no navegador; HTML, texto, planilhas, DBF, bancos etc. sempre
+  // são baixados como arquivo e com CSP "sandbox" (nada do arquivo roda no domínio do sistema).
+  const canInline = canDisplayInline(att.mimeType);
 
-  res.setHeader("Content-Type", att.mimeType);
+  res.setHeader("Content-Type", downloadContentType(att.mimeType));
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (!canInline) res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
   res.setHeader(
     "Content-Disposition",
     `${!wantsDownload && canInline ? "inline" : "attachment"}; filename="${encodeURIComponent(att.filename)}"`,

@@ -3,6 +3,13 @@ import type { EmojiClickData } from "emoji-picker-react";
 import { useRoute, Link } from "wouter";
 import { useAuth } from "@/lib/auth";
 import { fetchWithTimeout } from "@/lib/fetch-with-timeout";
+import {
+  ATTACHMENT_ACCEPT,
+  ATTACHMENT_MAX_FILE_SIZE,
+  ATTACHMENT_TYPES_LABEL,
+  checkAttachmentFile,
+} from "@/lib/attachment-rules";
+import { uploadFormData, type UploadProgress } from "@/lib/upload-with-progress";
 import { 
   useGetTicket, 
   useUpdateTicket, 
@@ -157,6 +164,8 @@ export default function TicketDetail() {
   const [textPreview, setTextPreview] = useState<string>("");
   const [previewUrl, setPreviewUrl] = useState<string>("");
   const [uploadingAttachments, setUploadingAttachments] = useState(false);
+  const [attachmentsProgress, setAttachmentsProgress] = useState<UploadProgress | null>(null);
+  const [messageUploadProgress, setMessageUploadProgress] = useState<UploadProgress | null>(null);
   const [deletingAttachmentId, setDeletingAttachmentId] = useState<number | null>(null);
   const [pendingRemoveAttachment, setPendingRemoveAttachment] = useState<Attachment | null>(null);
   const [auditLogs, setAuditLogs] = useState<TicketAuditLog[]>([]);
@@ -493,29 +502,43 @@ export default function TicketDetail() {
   const uploadTicketAttachments = useCallback(async (files: FileList | null) => {
     if (!files || files.length === 0) return;
     if (uploadingAttachments) return;
+    const selected = Array.from(files);
+    const problems: string[] = [];
+    const accepted = selected.filter((f) => {
+      const check = checkAttachmentFile(f);
+      if (!check.ok) problems.push(check.message);
+      return check.ok;
+    });
+    if (accepted.length > 3) {
+      problems.push(`Máximo de 3 arquivos por envio; ${accepted.length - 3} arquivo(s) ignorado(s).`);
+      accepted.length = 3;
+    }
+    if (problems.length > 0) {
+      toast({ title: "Alguns arquivos não foram aceitos", description: problems.join(" "), variant: "destructive" });
+    }
+    if (accepted.length === 0) return;
     setUploadingAttachments(true);
     try {
-      const token = localStorage.getItem("ti_support_token");
       const form = new FormData();
-      Array.from(files).forEach((f) => form.append("files", f));
-      const resp = await fetchWithTimeout(`/api/tickets/${ticketId}/attachments`, {
-        method: "POST",
-        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
-        body: form,
+      accepted.forEach((f) => form.append("files", f, f.name));
+      const totalBytes = accepted.reduce((sum, f) => sum + f.size, 0);
+      setAttachmentsProgress({ loaded: 0, total: totalBytes, percent: 0 });
+      await uploadFormData({
+        url: `/api/tickets/${ticketId}/attachments`,
+        form,
+        totalBytes,
+        onProgress: setAttachmentsProgress,
       });
-      if (!resp.ok) {
-        const text = await resp.text();
-        let data: any = null;
-        try { data = text ? JSON.parse(text) : null; } catch { data = { raw: text }; }
-        throw new Error(data?.error || "Não foi possível enviar anexos.");
-      }
       await queryClient.invalidateQueries({ queryKey: getGetTicketQueryKey(ticketId) });
       if (canManageRole) {
         customFetch<TicketAuditLog[]>(`/api/tickets/${ticketId}/audit`)
           .then((r) => setAuditLogs(Array.isArray(r) ? r : []))
           .catch(() => null);
       }
-      toast({ title: "Anexo(s) enviado(s) com sucesso" });
+      toast({
+        title: "Anexo(s) enviado(s) com sucesso",
+        description: `${accepted.length} arquivo(s) verificado(s) e anexado(s) ao chamado.`,
+      });
     } catch (e: any) {
       toast({
         title: "Falha ao enviar anexos",
@@ -524,6 +547,7 @@ export default function TicketDetail() {
       });
     } finally {
       setUploadingAttachments(false);
+      setAttachmentsProgress(null);
     }
   }, [uploadingAttachments, ticketId, queryClient, toast, canManageRole]);
 
@@ -848,14 +872,6 @@ export default function TicketDetail() {
 
   const addMessageFiles = useCallback((files: FileList | null) => {
     if (!files || files.length === 0) return;
-    const allowedMime = new Set(["image/png", "image/jpeg", "application/pdf"]);
-    const allowedExt = new Set([".png", ".jpg", ".jpeg", ".pdf"]);
-    const maxSize = 3 * 1024 * 1024;
-    const toExt = (name: string) => {
-      const idx = name.lastIndexOf(".");
-      return idx >= 0 ? name.slice(idx).toLowerCase() : "";
-    };
-
     let invalid = 0;
     let tooBig = 0;
     let tooMany = 0;
@@ -868,39 +884,24 @@ export default function TicketDetail() {
           debugTicketMessages("file_rejected", { reason: "too_many", name: f.name, size: f.size, type: f.type });
           continue;
         }
-        const ext = toExt(f.name);
-        const normalizedMime = (f.type || "").toLowerCase();
-        const isGenericMime = normalizedMime === "" || normalizedMime === "application/octet-stream" || normalizedMime === "binary/octet-stream";
-        const mimeOk = allowedMime.has(normalizedMime) || isGenericMime;
-        const extOk = allowedExt.has(ext);
-        const sizeOk = f.size <= maxSize;
-        const pairOk =
-          isGenericMime
-          || (ext === ".png" && normalizedMime === "image/png")
-          || ((ext === ".jpg" || ext === ".jpeg") && normalizedMime === "image/jpeg")
-          || (ext === ".pdf" && normalizedMime === "application/pdf");
-
-        if (!sizeOk) {
-          tooBig += 1;
-          debugTicketMessages("file_rejected", { reason: "too_big", name: f.name, size: f.size, type: f.type, ext });
-          continue;
-        }
-        if (!mimeOk || !extOk || !pairOk) {
-          invalid += 1;
-          debugTicketMessages("file_rejected", { reason: "invalid_type", name: f.name, size: f.size, type: f.type, ext });
+        const check = checkAttachmentFile(f);
+        if (!check.ok) {
+          if (check.reason === "size") tooBig += 1;
+          else invalid += 1;
+          debugTicketMessages("file_rejected", { reason: check.reason, name: f.name, size: f.size, type: f.type });
           continue;
         }
         const url = URL.createObjectURL(f);
         next.push({ file: f, url });
-        debugTicketMessages("file_added", { name: f.name, size: f.size, type: f.type, ext });
+        debugTicketMessages("file_added", { name: f.name, size: f.size, type: f.type });
       }
       return next;
     });
 
     if (invalid > 0 || tooBig > 0 || tooMany > 0) {
       const parts: string[] = [];
-      if (invalid > 0) parts.push(`${invalid} arquivo(s) com tipo/extensão inválidos`);
-      if (tooBig > 0) parts.push(`${tooBig} arquivo(s) acima de 3MB`);
+      if (invalid > 0) parts.push(`${invalid} arquivo(s) com tipo não permitido ou vazio`);
+      if (tooBig > 0) parts.push(`${tooBig} arquivo(s) acima de ${ATTACHMENT_MAX_FILE_SIZE / (1024 * 1024)} MB`);
       if (tooMany > 0) parts.push(`limite de 5 anexos atingido`);
       toast({
         title: "Alguns anexos não foram adicionados",
@@ -951,19 +952,28 @@ export default function TicketDetail() {
       const sendFormat = hasRichFormatting ? "HTML" : "PLAIN";
       const sendMessage = sendFormat === "PLAIN" ? (liveEditor?.getText() ?? "") : html;
 
+      const sentFileCount = messageFiles.length;
       const resp = messageFiles.length > 0
         ? await (async () => {
           const form = new FormData();
           form.append("format", sendFormat);
           form.append("message", sendMessage);
           messageFiles.forEach((f) => form.append("files", f.file, f.file.name));
-          const r = await fetchWithTimeout(`/api/tickets/${ticketId}/messages`, {
-            method: "POST",
-            headers,
-            body: form,
-          });
-          debugTicketMessages("send_response", { status: r.status, ok: r.ok, mode: "multipart" });
-          return r;
+          // XHR com progresso e tempo-limite proporcional ao tamanho (fetch não informa progresso de envio).
+          const totalBytes = messageFiles.reduce((sum, f) => sum + f.file.size, 0);
+          setMessageUploadProgress({ loaded: 0, total: totalBytes, percent: 0 });
+          try {
+            await uploadFormData({
+              url: `/api/tickets/${ticketId}/messages`,
+              form,
+              totalBytes,
+              onProgress: setMessageUploadProgress,
+            });
+          } finally {
+            setMessageUploadProgress(null);
+          }
+          debugTicketMessages("send_response", { ok: true, mode: "multipart" });
+          return new Response(null, { status: 204 });
         })()
         : await fetchWithTimeout(`/api/tickets/${ticketId}/messages`, {
           method: "POST",
@@ -1003,6 +1013,12 @@ export default function TicketDetail() {
       if (isEditorAlive(editor)) editor.commands.clearContent(true);
       setDraftHtml("");
       clearTicketDetailDraft();
+      if (sentFileCount > 0) {
+        toast({
+          title: "Mensagem enviada",
+          description: `${sentFileCount} anexo(s) verificado(s) e enviado(s) com sucesso.`,
+        });
+      }
     } catch (e: any) {
       debugTicketMessages("send_exception", { message: e?.message, stack: e?.stack });
       toast({
@@ -1787,7 +1803,7 @@ export default function TicketDetail() {
                         type="file"
                         className="hidden"
                         multiple
-                        accept=".png,.jpg,.jpeg,.pdf,application/pdf,image/png,image/jpeg"
+                        accept={ATTACHMENT_ACCEPT}
                         onChange={(e) => {
                           addMessageFiles(e.target.files);
                           e.currentTarget.value = "";
@@ -1860,7 +1876,9 @@ export default function TicketDetail() {
                         }
                       >
                         {sendingMessage ? <Spinner /> : <Send className="mr-2 h-4 w-4" />}
-                        Enviar
+                        {messageUploadProgress
+                          ? messageUploadProgress.percent >= 100 ? "Verificando..." : `Enviando... ${messageUploadProgress.percent}%`
+                          : "Enviar"}
                       </Button>
                     </div>
                   </div>
@@ -2333,11 +2351,13 @@ export default function TicketDetail() {
                     <div className="flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                       <div>
                         <p className="text-sm font-semibold">Adicionar anexos</p>
-                        <p className="text-xs text-muted-foreground">Máx. 3 arquivos • 3MB cada</p>
+                        <p className="text-xs text-muted-foreground">Máx. 3 arquivos • {ATTACHMENT_MAX_FILE_SIZE / (1024 * 1024)} MB cada</p>
+                        <p className="text-[11px] text-muted-foreground">Aceitos: {ATTACHMENT_TYPES_LABEL}</p>
                       </div>
                       <Input
                         type="file"
                         multiple
+                        accept={ATTACHMENT_ACCEPT}
                         disabled={uploadingAttachments}
                         onChange={(e) => {
                           void uploadTicketAttachments(e.target.files);
@@ -2346,7 +2366,15 @@ export default function TicketDetail() {
                       />
                     </div>
                     {uploadingAttachments ? (
-                      <p className="text-xs text-muted-foreground mt-2">Enviando anexos...</p>
+                      <div className="mt-2 space-y-1" role="status" aria-live="polite">
+                        <div className="flex justify-between text-xs text-muted-foreground">
+                          <span>{(attachmentsProgress?.percent ?? 0) >= 100 ? "Verificando anexos no servidor..." : "Enviando anexos..."}</span>
+                          <span className="tabular-nums">{attachmentsProgress?.percent ?? 0}%</span>
+                        </div>
+                        <div className="h-2 w-full overflow-hidden rounded-full bg-muted">
+                          <div className="h-full bg-primary transition-[width] duration-300" style={{ width: `${attachmentsProgress?.percent ?? 0}%` }} />
+                        </div>
+                      </div>
                     ) : null}
                   </div>
                 ) : null}
