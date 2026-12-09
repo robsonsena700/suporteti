@@ -11,13 +11,14 @@ import multer from "multer";
 import path from "node:path";
 import fs from "node:fs/promises";
 import crypto from "node:crypto";
-import { normalizeFilename, sanitizeTicketMessageHtml, validateTicketMessageAttachmentFile, verifyTicketMessageAttachmentContent } from "../lib/ticket-message-content";
+import { sanitizeTicketMessageHtml } from "../lib/ticket-message-content";
+import { ATTACHMENT_MAX_FILE_SIZE, canDisplayInline, downloadContentType, validateAttachment } from "../lib/attachment-security";
 import { logger } from "../lib/logger";
 import { createInMemoryRateLimiter } from "../lib/rate-limit";
 
 const router: IRouter = Router();
 
-const MAX_ATTACHMENT_SIZE = 3 * 1024 * 1024; // 3 MB
+const MAX_ATTACHMENT_SIZE = ATTACHMENT_MAX_FILE_SIZE; // 8 MB (mesmo limite dos anexos do chamado)
 const MAX_ATTACHMENTS_PER_MESSAGE = 5;
 const createMessageLimiter = createInMemoryRateLimiter({ windowMs: 60_000, max: 20 });
 const upload = multer({
@@ -57,10 +58,6 @@ function uploadMessageAttachments(req: Request, res: Response, next: NextFunctio
     }
     next();
   });
-}
-
-function extensionOf(filename: string): string {
-  return path.extname(filename || "").toLowerCase();
 }
 
 async function ensureUploadsDir(ticketId: number, messageId: number): Promise<string> {
@@ -176,25 +173,24 @@ router.post("/tickets/:ticketId/messages", requireAuth, requireActive, uploadMes
     res.status(400).json({ error: `Máximo de ${MAX_ATTACHMENTS_PER_MESSAGE} anexos por mensagem.` });
     return;
   }
-  const verifiedAttachments = new Map<Express.Multer.File, string>();
+  // Validação de conteúdo e de código embutido (lib/attachment-security.ts), igual à dos
+  // anexos do chamado. O tipo gravado é o verificado, nunca o declarado pelo navegador.
+  const verifiedAttachments = new Map<Express.Multer.File, { mimeType: string; safeName: string }>();
   for (const f of files) {
-    const v = validateTicketMessageAttachmentFile(f);
-    if (!v.ok) {
-      res.status(400).json({ error: v.error });
-      return;
-    }
-    const contentCheck = verifyTicketMessageAttachmentContent(f, f.buffer);
-    if (!contentCheck.ok) {
+    const check = validateAttachment({ filename: f.originalname, buffer: f.buffer, maxSize: MAX_ATTACHMENT_SIZE });
+    if (!check.ok) {
       logger.warn({
         ticketId,
         userId: user.userId,
         filename: f.originalname,
         declaredMimeType: f.mimetype,
-      }, "ticket message attachment rejected: content does not match declared type");
-      res.status(400).json({ error: `${contentCheck.error}: ${f.originalname}` });
+        size: f.size,
+        reason: check.error,
+      }, "ticket message attachment rejected by security validation");
+      res.status(400).json({ error: `${check.error}: ${f.originalname}` });
       return;
     }
-    verifiedAttachments.set(f, contentCheck.canonicalMimeType);
+    verifiedAttachments.set(f, { mimeType: check.canonicalMimeType, safeName: check.safeName });
   }
 
   const [ticket] = await db.select().from(ticketsTable).where(eq(ticketsTable.id, ticketId));
@@ -250,9 +246,12 @@ router.post("/tickets/:ticketId/messages", requireAuth, requireActive, uploadMes
   if (files.length > 0) {
     const dir = await ensureUploadsDir(ticketId, msg.id);
     for (const f of files) {
-      const safeName = normalizeFilename(f.originalname);
+      const verified = verifiedAttachments.get(f)!;
+      const safeName = verified.safeName;
       const key = crypto.randomUUID();
-      const storedName = `${key}${extensionOf(safeName)}`;
+      // Gravado sem a extensão original (ex.: .html): o arquivo em disco nunca é
+      // interpretado pelo servidor web, mesmo que a pasta seja exposta por engano.
+      const storedName = `${key}.bin`;
       const abs = path.resolve(dir, storedName);
       await fs.writeFile(abs, f.buffer);
       const contentSha256 = crypto.createHash("sha256").update(f.buffer).digest("hex");
@@ -260,7 +259,7 @@ router.post("/tickets/:ticketId/messages", requireAuth, requireActive, uploadMes
       // Tipo verificado pela assinatura binaria real (verifyTicketMessageAttachmentContent
       // acima) - nunca o Content-Type declarado pelo cliente, que e exatamente o que
       // a rota de download usa como Content-Type da resposta.
-      const mimeToStore = verifiedAttachments.get(f)!;
+      const mimeToStore = verified.mimeType;
       const [att] = await db.insert(ticketMessageAttachmentsTable).values({
         messageId: msg.id,
         ticketId,
@@ -382,9 +381,11 @@ router.get("/tickets/:ticketId/messages/:messageId/attachments/:aid", requireAut
   const abs = resolveStoredPath((att as any).storagePath);
   const buf = await fs.readFile(abs);
   const wantsDownload = req.query.download === "1" || req.query.download === "true";
-  const canInline = att.mimeType.startsWith("image/") || att.mimeType === "application/pdf";
+  const canInline = canDisplayInline(att.mimeType);
 
-  res.setHeader("Content-Type", att.mimeType);
+  res.setHeader("Content-Type", downloadContentType(att.mimeType));
+  res.setHeader("X-Content-Type-Options", "nosniff");
+  if (!canInline) res.setHeader("Content-Security-Policy", "sandbox; default-src 'none'");
   res.setHeader(
     "Content-Disposition",
     `${!wantsDownload && canInline ? "inline" : "attachment"}; filename="${encodeURIComponent(att.filename)}"`,
