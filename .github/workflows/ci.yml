@@ -60,6 +60,7 @@ jobs:
           pnpm run test:privacy:unit
           pnpm run test:attachments:security:unit
           pnpm run test:quick-replies:unit
+          pnpm run test:spellcheck:unit
           pnpm run test:tickets:rating-visibility:unit
           pnpm run test:tickets:resolved:unit
           pnpm run test:tickets:access-policy:unit

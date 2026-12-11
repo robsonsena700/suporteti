@@ -13,6 +13,8 @@ import { uploadFormData, type UploadProgress } from "@/lib/upload-with-progress"
 import { TicketQuickReplies } from "@/components/quick-replies/ticket-quick-replies";
 import { QR_STAFF_ROLES, qrErrorMessage, sendQuickReplyEvent, submitMessageForReview } from "@/lib/quick-replies";
 import { Checkbox } from "@/components/ui/checkbox";
+import { SpellcheckPanel } from "@/components/spellcheck/spellcheck-panel";
+import { applyToEditor, editorTextWithMap, type SpellIssue } from "@/lib/spellcheck";
 import { 
   useGetTicket, 
   useUpdateTicket, 
@@ -279,6 +281,10 @@ export default function TicketDetail() {
     editorProps: {
       attributes: {
         class: "min-h-[90px] w-full rounded-md border border-input bg-background px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-primary/40",
+        // Corretor do navegador em português do Brasil.
+        spellcheck: "true",
+        lang: "pt-BR",
+        autocorrect: "on",
       },
     },
   });
@@ -289,6 +295,13 @@ export default function TicketDetail() {
   // expomos instancias vivas e checamos isEditorAlive() em efeitos/callbacks.
   const editor = editorInstance && !editorInstance.isDestroyed ? editorInstance : null;
   const isEditorAlive = (e: Editor | null | undefined): e is Editor => Boolean(e && !e.isDestroyed);
+  // Corretor pt-BR: texto puro do editor e aplicação de sugestões preservando a formatação.
+  const getEditorPlainText = useCallback(() => (isEditorAlive(editor) ? editorTextWithMap(editor).text : ""), [editor]);
+  const applyEditorSuggestion = useCallback((issue: SpellIssue, value: string) => {
+    if (!isEditorAlive(editor)) return false;
+    const { map } = editorTextWithMap(editor);
+    return applyToEditor(editor, map, issue.offset, issue.length, value);
+  }, [editor]);
 
   const toDatetimeLocalValue = useCallback((iso: unknown): string => {
     if (iso == null) return "";
@@ -1879,6 +1892,14 @@ export default function TicketDetail() {
                       <p className="mt-1 text-[11px] text-muted-foreground">
                         Atalhos: Ctrl+B (negrito), Ctrl+I (itálico), Ctrl+Alt+1..5 (emojis), Ctrl+Enter (enviar).
                       </p>
+                      {canSendNewMessage ? (
+                        <SpellcheckPanel
+                          className="mt-2"
+                          disabled={sendingMessage}
+                          getText={getEditorPlainText}
+                          applySuggestion={applyEditorSuggestion}
+                        />
+                      ) : null}
                     </div>
 
                     {messageFiles.length > 0 ? (
