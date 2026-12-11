@@ -1,0 +1,3 @@
+# Scripts executados no Linux (VM de produção) precisam de quebra de linha LF,
+# mesmo quando o repositório é clonado no Windows.
+*.sh text eol=lf
