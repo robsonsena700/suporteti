@@ -17,6 +17,7 @@ import ticketAuditRouter from "./ticket-audit";
 import privacyRouter from "./privacy";
 import quickRepliesRouter from "./quick-replies";
 import knowledgeRouter from "./knowledge";
+import spellcheckRouter from "./spellcheck";
 
 const router: IRouter = Router();
 
@@ -38,5 +39,6 @@ router.use(ticketAuditRouter);
 router.use(privacyRouter);
 router.use(quickRepliesRouter);
 router.use(knowledgeRouter);
+router.use(spellcheckRouter);
 
 export default router;

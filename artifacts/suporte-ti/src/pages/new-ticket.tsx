@@ -34,6 +34,8 @@ import {
   checkAttachmentFile,
 } from "@/lib/attachment-rules";
 import { UploadError, uploadFormData, type UploadProgress } from "@/lib/upload-with-progress";
+import { SpellcheckPanel } from "@/components/spellcheck/spellcheck-panel";
+import { applyToText } from "@/lib/spellcheck";
 
 // ── Hardware subtype options ──────────────────────────────────────────────────
 
@@ -1469,6 +1471,14 @@ export default function NewTicket() {
                         {...field}
                       />
                     </FormControl>
+                    <SpellcheckPanel
+                      getText={() => form.getValues("description") ?? ""}
+                      applySuggestion={(issue, value) => {
+                        const current = form.getValues("description") ?? "";
+                        form.setValue("description", applyToText(current, issue.offset, issue.length, value), { shouldDirty: true, shouldValidate: true });
+                        return true;
+                      }}
+                    />
                     <FormMessage />
                   </FormItem>
                 )}
